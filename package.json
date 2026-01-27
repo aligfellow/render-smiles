@@ -1,0 +1,66 @@
+{
+  "name": "smiles-renderer",
+  "displayName": "SMILES Renderer",
+  "description": "Visualize chemical structures and reactions from SMILES strings with hover tooltips. Powered by RDKit.js for professional-quality molecular diagrams.",
+  "version": "0.0.1",
+  "publisher": "markomia",
+  "author": {
+    "name": "Marko Mia"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/markomia/render-smiles"
+  },
+  "bugs": {
+    "url": "https://github.com/markomia/render-smiles/issues"
+  },
+  "keywords": [
+    "chemistry",
+    "smiles",
+    "molecular",
+    "chemical",
+    "structure",
+    "rdkit",
+    "visualization",
+    "reactions",
+    "cheminformatics",
+    "hover"
+  ],
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {},
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src --ext ts",
+    "test": "node ./out/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.74.0",
+    "@types/glob": "^8.0.0",
+    "@types/mocha": "^10.0.1",
+    "@types/node": "16.x",
+    "@typescript-eslint/eslint-plugin": "^5.45.0",
+    "@typescript-eslint/parser": "^5.45.0",
+    "eslint": "^8.28.0",
+    "glob": "^8.0.3",
+    "mocha": "^10.1.0",
+    "typescript": "^4.9.3",
+    "@vscode/test-electron": "^2.2.0"
+  },
+  "dependencies": {
+    "@rdkit/rdkit": "^2025.3.4-1.0.0"
+  }
+}
