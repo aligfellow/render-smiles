@@ -2,7 +2,7 @@
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
 
-## [0.0.1] - 2026-01-27
+## [0.0.2] - 2026-01-28
 
 ### Added
 - Initial release of SMILES Renderer extension

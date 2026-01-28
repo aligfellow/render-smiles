@@ -1,8 +1,8 @@
 {
   "name": "smiles-renderer",
-  "displayName": "SMILES Renderer",
+  "displayName": "MolView - SMILES Preview",
   "description": "Visualize chemical structures and reactions from SMILES strings with hover tooltips. Powered by RDKit.js for professional-quality molecular diagrams.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "milicam",
   "author": {
     "name": "Milica Markovic"
