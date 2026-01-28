@@ -3,17 +3,17 @@
   "displayName": "SMILES Renderer",
   "description": "Visualize chemical structures and reactions from SMILES strings with hover tooltips. Powered by RDKit.js for professional-quality molecular diagrams.",
   "version": "0.0.1",
-  "publisher": "markomia",
+  "publisher": "milicam",
   "author": {
-    "name": "Marko Mia"
+    "name": "Milica Markovic"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/markomia/render-smiles"
+    "url": "https://github.com/milicazmarkovic/render-smiles"
   },
   "bugs": {
-    "url": "https://github.com/markomia/render-smiles/issues"
+    "url": "https://github.com/milicazmarkovic/render-smiles/issues"
   },
   "keywords": [
     "chemistry",
