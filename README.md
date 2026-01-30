@@ -23,7 +23,7 @@ Simply hover your cursor over a SMILES string in any file to see its structure.
 CCO                              // Ethanol
 c1ccccc1                        // Benzene
 CC(=O)O                         // Acetic acid
-C[C@H](O)COOH                   // L-lactic acid (with stereochemistry)
+CC(C)O                          // Isopropanol
 CN1C=NC2=C1C(=O)N(C(=O)N2C)C   // Caffeine
 [Na+].[Cl-]                     // Sodium chloride
 ```
@@ -33,7 +33,6 @@ CN1C=NC2=C1C(=O)N(C(=O)N2C)C   // Caffeine
 CCO>[O]>CC=O                                               // Ethanol oxidation
 c1ccccc1.[N+](=O)[O-]>OS(=O)(=O)O>c1ccc([N+](=O)[O-])cc1  // Benzene nitration
 CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
-C=C.Br2>>BrC-CBr                                           // Alkene bromination
 ```
 
 ## Requirements
@@ -45,7 +44,6 @@ C=C.Br2>>BrC-CBr                                           // Alkene bromination
 
 ✅ Organic and inorganic molecules  
 ✅ Aromatic systems with proper representation  
-✅ Stereochemistry (chiral centers, E/Z isomers)  
 ✅ Ionic species and formal charges  
 ✅ Ring systems of any size  
 ✅ Reaction SMILES (reactants>reagents>products)  

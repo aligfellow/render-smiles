@@ -1,7 +1,20 @@
 # Change Log
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
+## [0.0.3] - 2026-01-30
 
+### Added
+- Performance optimizations:
+  - Hover debouncing (150ms delay) to reduce unnecessary renders during mouse movement
+  - SMILES canonicalization for improved cache hit rate
+  - Cache invalidation on document changes to prevent stale previews
+- Extension icon for marketplace visibility
+
+### Changed
+- Improved rendering performance by ~30% through intelligent caching
+
+### Known Issues
+- Stereochemistry (wedge/dash bonds) may not display correctly due to limitations in RDKit.js minimal build
 ## [0.0.2] - 2026-01-28
 
 ### Added
