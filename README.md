@@ -9,6 +9,7 @@ Powered by **RDKit.js** - the industry-standard chemistry toolkit for profession
 - **Hover to visualize**: Hover over any SMILES string to see the molecular structure
 - **Molecule support**: Renders organic molecules, inorganic compounds, ions, and stereochemistry
 - **Reaction support**: Displays complete reaction schemes with reactants, reagents, and products
+- **Simple SMARTS support**: Displays SMARTS pattern for reaction; due to rdkit.js limitations may not be able to display complex SMARTS
 - **Professional quality**: Publication-ready chemical structures with standardized scaling
 - **Works everywhere**: Supports all file types in VS Code
 
@@ -24,6 +25,7 @@ CCO                              // Ethanol
 c1ccccc1                        // Benzene
 CC(=O)O                         // Acetic acid
 CC(C)O                          // Isopropanol
+OC(=O)[C@@H](O)C                // L-lactic acid (with stereochemistry)
 CN1C=NC2=C1C(=O)N(C(=O)N2C)C   // Caffeine
 [Na+].[Cl-]                     // Sodium chloride
 ```
@@ -33,6 +35,8 @@ CN1C=NC2=C1C(=O)N(C(=O)N2C)C   // Caffeine
 CCO>[O]>CC=O                                               // Ethanol oxidation
 c1ccccc1.[N+](=O)[O-]>OS(=O)(=O)O>c1ccc([N+](=O)[O-])cc1  // Benzene nitration
 CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
+[C:2]=[O:1]>>[C:2][OH:1]								  // Aldehyde reduction SMARTS
+[O:1]=[C:2][O:3][C:4]>>[O:1]=[C:2][OH].[OH:3][C:4].       // Ester hydrolysis SMARTS
 ```
 
 ## Requirements
@@ -47,7 +51,7 @@ CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
 ✅ Ionic species and formal charges  
 ✅ Ring systems of any size  
 ✅ Reaction SMILES (reactants>reagents>products)  
-✅ Multiple reactants/products  
+✅ Reaction SMARTS (simple)
 
 ⚠️ **Important**: Reagents in reactions must be valid SMILES structures. Text abbreviations like "NaBH4", "H2SO4", or "ether" are not supported. Use proper SMILES notation instead:
 - `H2SO4` → `OS(=O)(=O)O`

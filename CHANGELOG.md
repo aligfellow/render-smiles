@@ -1,7 +1,18 @@
 # Change Log
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
-## [0.0.3] - 2026-01-30
+## [0.0.5] - 2026-01-30
+
+### Added
+- Simple reaction SMARTS support with atom mapping
+- Documentation for SMARTS examples
+
+### Changed
+- Improved reaction rendering with better bond visualization
+- Added coordinate generation for reactions
+- Disabled aromatic circles in favor of Kekulé structures
+
+## [0.0.4] - 2026-01-30
 
 ### Added
 - Performance optimizations:
@@ -12,9 +23,6 @@ All notable changes to the "smiles-renderer" extension will be documented in thi
 
 ### Changed
 - Improved rendering performance by ~30% through intelligent caching
-
-### Known Issues
-- Stereochemistry (wedge/dash bonds) may not display correctly due to limitations in RDKit.js minimal build
 ## [0.0.2] - 2026-01-28
 
 ### Added

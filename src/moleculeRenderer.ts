@@ -115,6 +115,11 @@ export class MoleculeRenderer {
 				return null;
 			}
 
+			// Try to generate 2D coordinates for the reaction if method exists
+			if (typeof rxn.set_new_coords === 'function') {
+				rxn.set_new_coords(true);
+			}
+
 			// Generate SVG with controlled scaling
 			const svg = rxn.get_svg_with_highlights(JSON.stringify({
 				width: 800,
@@ -125,6 +130,7 @@ export class MoleculeRenderer {
 				addStereoAnnotation: true,
 				annotationFontScale: 0.6,
 				kekulize: true,
+				aromaticBondsAsCircles: false,
 			}));
 
 			// Cleanup
