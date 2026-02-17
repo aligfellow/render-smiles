@@ -49,6 +49,15 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 		let originalWord = word;
 		let isSelfiesNotation = false;
 		
+		// Check if this will fail from a '.' at the start or end of the word.
+		// If so, trim the '.' and continue.
+		if (word.startsWith('.') || word.endsWith('.')) {
+			word = word.replace(/^\.+|\.+$/g, '');
+			if (word.length === 0) {
+				return null;
+			}
+		}
+
 		// Check if it's SELFIES and convert to SMILES
 		if (isSelfies(word)) {
 			const smiles = selfiestoSmiles(word);
