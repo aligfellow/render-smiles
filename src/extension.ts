@@ -48,6 +48,15 @@ export function activate(context: vscode.ExtensionContext) {
 				return;
 			}
 
+			// Trim leading/trailing dots (from punctuation or text artifacts)
+			if (text.startsWith('.') || text.endsWith('.')) {
+				text = text.replace(/^\.+|\.+$/g, '');
+				if (text.length === 0) {
+					vscode.window.showErrorMessage('No SMILES or SELFIES string selected');
+					return;
+				}
+			}
+
 			// Convert SELFIES to SMILES if needed
 			if (isSelfies(text)) {
 				const smiles = selfiestoSmiles(text);
