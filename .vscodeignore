@@ -8,3 +8,7 @@ vsc-extension-quickstart.md
 **/.eslintrc.json
 **/*.map
 **/*.ts
+test-*.mjs
+verify-*.mjs
+*.vsix
+test-selfies.txt

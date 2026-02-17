@@ -83,8 +83,8 @@ export class MoleculeRenderer {
 
 			// Generate SVG with professional quality settings
 			const svg = mol.get_svg_with_highlights(JSON.stringify({
-				width: 250,
-				height: 200,
+				width: 300,
+				height: 250,
 				backgroundColour: [1, 1, 1, 1], // White background
 				bondLineWidth: 2,
 				fixedBondLength: 30,
@@ -96,6 +96,48 @@ export class MoleculeRenderer {
 			mol.delete();
 			
 			return svg || null;
+		} catch (error) {
+			return null;
+		}
+	}
+
+	/**
+	 * Calculate physicochemical properties for a molecule
+	 * @param smiles The SMILES string of the molecule
+	 * @returns Object with calculated properties or null if calculation fails
+	 */
+	public async calculateProperties(smiles: string): Promise<any> {
+		// Ensure RDKit is initialized
+		if (!this.initialized) {
+			await this.init();
+		}
+
+		if (!RDKit) {
+			return null;
+		}
+
+		try {
+			const mol = RDKit.get_mol(smiles);
+			
+			if (!mol || !mol.is_valid()) {
+				mol?.delete();
+				return null;
+			}
+
+			// Get descriptor module
+			const descriptors = JSON.parse(mol.get_descriptors());
+
+			// Cleanup
+			mol.delete();
+
+			return {
+				molecularWeight: descriptors.amw?.toFixed(2) || 'N/A',
+				logP: descriptors.CrippenClogP?.toFixed(2) || 'N/A',
+				hbondDonors: descriptors.NumHBD ?? 0,
+				hbondAcceptors: descriptors.NumHBA ?? 0,
+				rotBonds: descriptors.NumRotatableBonds ?? 0,
+				tpsa: descriptors.tpsa?.toFixed(2) || 'N/A'
+			};
 		} catch (error) {
 			return null;
 		}

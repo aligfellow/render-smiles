@@ -1,11 +1,14 @@
 import * as vscode from 'vscode';
 import { MoleculeRenderer } from './moleculeRenderer';
+import { isSelfies, selfiestoSmiles } from './selfiesConverter';
 
 export class SmilesHoverProvider implements vscode.HoverProvider {
 	private moleculeRenderer: MoleculeRenderer;
+	private lastHoverTime: number = 0;
+	private readonly DEBOUNCE_MS = 150;
 
-	constructor() {
-		this.moleculeRenderer = new MoleculeRenderer();
+	constructor(moleculeRenderer?: MoleculeRenderer) {
+		this.moleculeRenderer = moleculeRenderer || new MoleculeRenderer();
 	}
 
 	public async provideHover(
@@ -17,13 +20,13 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 		const line = document.lineAt(position.line);
 		const lineText = line.text;
 		
-		// First try the standard word range detection (includes > for reactions)
-		let wordRange = document.getWordRangeAtPosition(position, /[A-Za-z0-9@\[\]\(\)=#\+\-\\\/\.\:\*%>]+/);
+		// First try the standard word range detection (includes > for reactions and SELFIES brackets)
+		let wordRange = document.getWordRangeAtPosition(position, /[A-Za-z0-9@\[\]\(\)=#\+\-\\\/\.\:\*%>_]+/);
 		
-		// If that doesn't work, try to find SMILES string manually on the line
+		// If that doesn't work, try to find SMILES/SELFIES string manually on the line
 		if (!wordRange) {
-			// Find SMILES pattern that might be at the cursor position (includes > for reactions)
-			const smilesRegex = /[A-Za-z0-9@\[\]\(\)=#\+\-\\\/\.\:\*%>]+/g;
+			// Find SMILES/SELFIES pattern that might be at the cursor position
+			const smilesRegex = /[A-Za-z0-9@\[\]\(\)=#\+\-\\\/\.\:\*%>_]+/g;
 			let match;
 			while ((match = smilesRegex.exec(lineText)) !== null) {
 				const start = match.index;
@@ -42,12 +45,29 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 			return null;
 		}
 
-		const word = document.getText(wordRange);
+		let word = document.getText(wordRange);
+		let originalWord = word;
+		let isSelfiesNotation = false;
 		
-		// Basic SMILES pattern detection
-		if (!this.looksLikeSmiles(word)) {
+		// Check if it's SELFIES and convert to SMILES
+		if (isSelfies(word)) {
+			const smiles = selfiestoSmiles(word);
+			if (!smiles) {
+				return null;
+			}
+			word = smiles;
+			isSelfiesNotation = true;
+		} else if (!this.looksLikeSmiles(word)) {
+			// If not SELFIES and doesn't look like SMILES, skip
 			return null;
 		}
+
+		// Debouncing: prevent rapid re-renders during mouse movement
+		const now = Date.now();
+		if (now - this.lastHoverTime < this.DEBOUNCE_MS) {
+			return null;
+		}
+		this.lastHoverTime = now;
 
 		try {
 			const svgData = await this.moleculeRenderer.renderSmiles(word);
@@ -62,8 +82,13 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 			
 			// Embed SVG as base64 data URL
 			const base64Svg = Buffer.from(svgData).toString('base64');
-			markdown.appendMarkdown(`**SMILES**: \`${word}\`\n\n`);
-			markdown.appendMarkdown(`![Molecular Structure](data:image/svg+xml;base64,${base64Svg})`);
+			if (isSelfiesNotation) {
+				markdown.appendMarkdown(`**SELFIES**: \`${originalWord}\`\n\n`);
+				markdown.appendMarkdown(`**SMILES**: \`${word}\`\n\n`);
+			} else {
+				markdown.appendMarkdown(`**SMILES**: \`${word}\`\n\n`);
+			}
+			markdown.appendMarkdown(`![Molecular Structure](data:image/svg+xml;base64,${base64Svg})`);;
 
 			return new vscode.Hover(markdown, wordRange);
 		} catch (error) {
