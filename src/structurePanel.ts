@@ -275,10 +275,20 @@ export class StructurePanelProvider {
 			background-color: var(--vscode-editor-background);
 			border-radius: 2px;
 			padding: 8px;
+			cursor: pointer;
 		}
 		.structure-image img {
 			max-width: 100%;
 			height: auto;
+		}
+		.structure-card.expanded {
+			grid-column: 1 / -1;
+		}
+		.structure-card.expanded .structure-image {
+			overflow: auto;
+		}
+		.structure-card.expanded .structure-image img {
+			max-width: none;
 		}
 		.properties {
 			margin-top: 8px;
@@ -355,6 +365,15 @@ export class StructurePanelProvider {
 				vscode.postMessage({ command: 'saveSvg', smiles, svg });
 			}
 		}
+
+		document.addEventListener('click', function(e) {
+			var target = e.target;
+			if (!target) { return; }
+			var imageDiv = target.closest('.structure-image');
+			if (!imageDiv) { return; }
+			var card = imageDiv.closest('.structure-card');
+			if (card) { card.classList.toggle('expanded'); }
+		});
 	</script>
 </body>
 </html>`;
