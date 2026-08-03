@@ -2,23 +2,44 @@ import * as vscode from 'vscode';
 import { SmilesHoverProvider } from './hoverProvider';
 import { StructurePanelProvider } from './structurePanel';
 import { MoleculeRenderer } from './moleculeRenderer';
+import { SmartsState } from './smartsState';
 import { isSelfies, selfiestoSmiles } from './selfiesConverter';
 
 export function activate(context: vscode.ExtensionContext) {
 	// Create shared molecule renderer instance for better performance
 	const moleculeRenderer = new MoleculeRenderer();
 
+	// Shared SMARTS filter state
+	const smartsState = new SmartsState();
+
+	// Status bar item to show the active SMARTS pattern
+	const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+	statusBarItem.command = 'smiles-renderer.setSmartsFilter';
+	statusBarItem.tooltip = 'SMARTS substructure filter (click to change)';
+
+	function updateStatusBar() {
+		if (smartsState.pattern) {
+			statusBarItem.text = `$(search) SMARTS: ${smartsState.pattern}`;
+			statusBarItem.show();
+		} else {
+			statusBarItem.hide();
+		}
+	}
+
+	smartsState.onDidChangePattern(updateStatusBar, null, context.subscriptions);
+	updateStatusBar();
+
 	// Register hover provider for all file types
 	const hoverProvider = vscode.languages.registerHoverProvider(
 		{ scheme: '*', pattern: '**' },
-		new SmilesHoverProvider(moleculeRenderer)
+		new SmilesHoverProvider(moleculeRenderer, smartsState)
 	);
 
 	// Register command to open structure viewer panel
 	const openViewerCommand = vscode.commands.registerCommand(
 		'smiles-renderer.openStructureViewer',
 		() => {
-			StructurePanelProvider.createOrShow(context.extensionUri, moleculeRenderer);
+			StructurePanelProvider.createOrShow(context.extensionUri, moleculeRenderer, smartsState);
 		}
 	);
 
@@ -68,12 +89,38 @@ export function activate(context: vscode.ExtensionContext) {
 			}
 
 			// Add structure to panel
-			StructurePanelProvider.createOrShow(context.extensionUri, moleculeRenderer);
+			StructurePanelProvider.createOrShow(context.extensionUri, moleculeRenderer, smartsState);
 			await StructurePanelProvider.addStructure(text);
 		}
 	);
 
-	context.subscriptions.push(hoverProvider, openViewerCommand, addToViewerCommand);
+	// Register command to set a SMARTS substructure filter
+	const setSmartsCommand = vscode.commands.registerCommand(
+		'smiles-renderer.setSmartsFilter',
+		async () => {
+			const current = smartsState.pattern ?? '';
+			const input = await vscode.window.showInputBox({
+				title: 'SMARTS Substructure Filter',
+				prompt: 'Enter a SMARTS pattern to highlight matching substructures in hover and Structure Viewer (leave empty to clear)',
+				value: current,
+				placeHolder: 'e.g. c1ccccc1 or [OH] or C(=O)N',
+			});
+
+			if (input === undefined) {
+				return; // cancelled
+			}
+
+			smartsState.pattern = input.trim() || null;
+
+			if (smartsState.pattern) {
+				vscode.window.showInformationMessage(`SMARTS filter set: ${smartsState.pattern}`);
+			} else {
+				vscode.window.showInformationMessage('SMARTS filter cleared');
+			}
+		}
+	);
+
+	context.subscriptions.push(hoverProvider, openViewerCommand, addToViewerCommand, setSmartsCommand, statusBarItem, smartsState);
 }
 
 export function deactivate() {}
