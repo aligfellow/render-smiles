@@ -2,6 +2,40 @@
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
 
+## [0.1.0] - 2026-08-03
+
+### Added
+- **Atom-Mapped Reaction Analysis**: Detect and visualize reaction centers in mapped reaction SMILES
+  - Colored highlights in reactant and product panels: 🔴 broken bonds (red), 🟢 formed bonds (green), 🟠 order-changed bonds (orange)
+  - Chemically meaningful bond-change summary in hover (e.g., "🔴 1 broken · 🟢 2 formed") that ignores bookkeeping bonds inside intact leaving/arriving groups
+  - Mapping-consistency validation with clear messages when atom-map numbers link atoms of different elements
+  - Automatic atom-map assignment for unmapped reactions via the Indigo toolkit (best-of-N over reactant orderings)
+- **Retrosynthesis Template Extraction**: Generate SMARTS retro-templates directly from mapped reactions
+  - Two output styles: `simple` (readable, element + map number) and `rdchiral` (RDChiral/ASKCOS/AiZynthFinder-compatible atom-environment constraints)
+  - Configurable radius (0–3 bonds) around each reaction center
+  - Automatic promotion of special reactive groups (carbonyls, sulfonyls, phosphoryls, halogens, …) so cleaved anchors and leaving fragments are captured intact
+  - Optional canonical renumbering of template map numbers for library building and matching
+- **Structure Viewer — Reaction Cards**: Reaction summary, per-side highlighted structures, and an inline retro-template preview with a toggleable template-only highlight
+- **New Settings**:
+  - `smilesRenderer.retroTemplateRadius` (number, 0–3, default 1)
+  - `smilesRenderer.templateStyle` (`simple` | `rdchiral`, default `simple`)
+  - `smilesRenderer.canonicalizeTemplate` (boolean, default false)
+
+### Fixed
+- **Leaving-Group Bond Miscounting** (Boc-style removals): Reactions like Boc deprotection no longer report inflated broken-bond counts. Bonds entirely inside a departing/arriving fragment are tagged internal and excluded from the chemist-facing count while still fully highlighted.
+- **Radius BFS anchor**: Template extraction now anchors radius expansion only on truly-reacting atoms (not on promoted / special-group atoms), matching RDChiral behavior.
+- **Special-group promotion cascade**: Three edge-case bugs in the promoted-atoms path resolved with regression tests.
+- **Trailing-dot parsing**: Continues to strip stray leading/trailing periods so panels still render.
+
+### Changed
+- **Reaction Analyzer output shape**: `ReactionCenter` now exposes `reactingAtomMapNums` (chemically real centers, atoms on both sides) and `leavingGroupMapNums` (atoms only on one side). `BondChange` gained an optional `internal` flag for leaving-group-internal bookkeeping bonds. Consumers filter these when reporting counts.
+- **Retro-template emitter**: Three-way atom classification (strict-reacting, promoted, unmapped) with leaving-group map-number stripping so canonical templates cleanly represent library-ready patterns.
+
+### Technical
+- Added dependency: `indigo-ketcher` v1.45.1 for atom-mapping and MCS
+- New modules: `reactionAnalyzer`, `templateExtractor`, `indigoService`, `specialGroups`, `smartsState`
+- Test suite: 246 unit tests across 5 CJS suites (analyzer, template extractor, mapped-reaction render, special groups, indigo service). All passing.
+
 ## [0.0.7] - 2026-02-16
 
 ### Fixed

@@ -1,8 +1,8 @@
 {
   "name": "smiles-renderer",
   "displayName": "MolView - SMILES & SELFIES Preview",
-  "description": "Visualize chemical structures and reactions from SMILES and SELFIES strings with hover tooltips and molecular properties. Powered by RDKit.js and @milicazm/selfies-js.",
-  "version": "0.0.7",
+  "description": "Visualize chemical structures and reactions from SMILES and SELFIES strings with hover tooltips, molecular properties, atom-mapped reaction analysis, and retrosynthesis template extraction. Powered by RDKit.js, Indigo, and @milicazm/selfies-js.",
+  "version": "0.1.0",
   "publisher": "milicam",
   "icon": "icon.png",
   "author": {
@@ -54,6 +54,11 @@
         "command": "smiles-renderer.addToViewer",
         "title": "Add to Structure Viewer",
         "category": "SMILES"
+      },
+      {
+        "command": "smiles-renderer.setSmartsFilter",
+        "title": "Set SMARTS Substructure Filter",
+        "category": "SMILES"
       }
     ],
     "menus": {
@@ -64,6 +69,9 @@
         {
           "command": "smiles-renderer.addToViewer",
           "when": "editorTextFocus"
+        },
+        {
+          "command": "smiles-renderer.setSmartsFilter"
         }
       ]
     },
@@ -74,7 +82,34 @@
         "mac": "cmd+alt+v",
         "when": "editorTextFocus"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "SMILES Renderer",
+      "properties": {
+        "smilesRenderer.retroTemplateRadius": {
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 3,
+          "description": "Radius (bonds) around reacting atoms to include when extracting retrosynthesis templates from mapped reactions. Larger values capture more context; 0 emits only the reacting atoms themselves."
+        },
+        "smilesRenderer.canonicalizeTemplate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Renumber retro-template atom map numbers canonically (1, 2, 3, …) in the order they first appear. Useful for building or matching against a template library (RDChiral / ASKCOS / AiZynthFinder style). When off, template map numbers are inherited directly from the source reaction — better for tracing template atoms back to the original mapped SMILES."
+        },
+        "smilesRenderer.templateStyle": {
+          "type": "string",
+          "enum": ["simple", "rdchiral"],
+          "enumDescriptions": [
+            "Emit only element and map number per atom, e.g. [C:1]. Readable and compact.",
+            "Emit element + H count + heavy-atom degree + formal charge per atom, e.g. [C;H0;D3;+0:1]. Matches the format used by RDChiral, ASKCOS, and AiZynthFinder retrosynthesis template libraries."
+          ],
+          "default": "simple",
+          "description": "How much atom detail to include in retro-templates. 'simple' is readable; 'rdchiral' encodes each atom's local environment as SMARTS constraints so the template can be matched against a template library without collapsing distinct atom types."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
@@ -82,7 +117,8 @@
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src --ext ts",
-    "test": "node ./out/test/runTest.js"
+    "test": "node ./out/test/runTest.js",
+    "test:unit": "node test-reaction-analyzer.js && node test-template-extractor.js && node test-mapped-reaction-render.js && node test-special-groups.js && node test-indigo-service.js"
   },
   "devDependencies": {
     "@types/glob": "^8.0.0",
@@ -99,6 +135,7 @@
   },
   "dependencies": {
     "@milicazm/selfies-js": "^2.0.1",
-    "@rdkit/rdkit": "^2025.3.4-1.0.0"
+    "@rdkit/rdkit": "^2025.3.4-1.0.0",
+    "indigo-ketcher": "^1.45.1"
   }
 }
