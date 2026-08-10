@@ -25,8 +25,8 @@ All notable changes to the "smiles-renderer" extension will be documented in thi
 - **Structure Viewer — Reaction Cards**: Reaction summary, per-side highlighted structures, and an inline retro-template preview with a toggleable template-only highlight. Reaction cards span the full panel width so long reaction schemes aren't squeezed into narrow grid columns.
 - **New Settings**:
   - `smilesRenderer.retroTemplateRadius` (number, 0–3, default 1)
-  - `smilesRenderer.templateStyle` (`simple` | `rdchiral`, default `simple`)
-  - `smilesRenderer.canonicalizeTemplate` (boolean, default false)
+  - `smilesRenderer.templateStyle` (`simple` | `rdchiral`, default `rdchiral`)
+  - `smilesRenderer.canonicalizeTemplate` (boolean, default true)
 
 ### Technical
 - Added dependency: `indigo-ketcher` v1.45.1 for automatic atom-atom mapping (Indigo `automap`)

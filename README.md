@@ -110,8 +110,8 @@ Settings can be scoped to **User** (all projects) or **Workspace** (current proj
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `smilesRenderer.retroTemplateRadius` | number (0–3) | `1` | Radius in bonds around each reacting atom to include in the retro-template. Larger values capture more context; `0` emits only the reacting atoms themselves. |
-| `smilesRenderer.templateStyle` | `"simple"` \| `"rdchiral"` | `"simple"` | `simple` emits element + map number (`[C:1]`). `rdchiral` emits full atom-environment SMARTS (`[C;H0;D3;+0:1]`) matching the format used by RDChiral, ASKCOS, and AiZynthFinder retrosynthesis template libraries. |
-| `smilesRenderer.canonicalizeTemplate` | boolean | `false` | Renumber retro-template map numbers canonically (1, 2, 3, …) in the order atoms first appear. Useful for building or matching against a template library. When off, map numbers are inherited from the source reaction — better for tracing template atoms back to the original mapped SMILES. |
+| `smilesRenderer.templateStyle` | `"simple"` \| `"rdchiral"` | `"rdchiral"` | `simple` emits element + map number (`[C:1]`). `rdchiral` emits full atom-environment SMARTS (`[C;H0;D3;+0:1]`) matching the format used by RDChiral, ASKCOS, and AiZynthFinder retrosynthesis template libraries. |
+| `smilesRenderer.canonicalizeTemplate` | boolean | `true` | Renumber retro-template map numbers canonically (1, 2, 3, …) in the order atoms first appear. Useful for building or matching against a template library. When off, map numbers are inherited from the source reaction — better for tracing template atoms back to the original mapped SMILES. |
 
 ### Example SMILES Strings
 

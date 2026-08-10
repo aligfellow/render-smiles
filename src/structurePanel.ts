@@ -257,8 +257,8 @@ export class StructurePanelProvider {
 			) {
 				const config = vscode.workspace.getConfiguration('smilesRenderer');
 				const radius = config.get<number>('retroTemplateRadius', 1);
-				const canonicalize = config.get<boolean>('canonicalizeTemplate', false);
-				const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'simple');
+				const canonicalize = config.get<boolean>('canonicalizeTemplate', true);
+				const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'rdchiral');
 				// In rdchiral mode, expand the reacting set via special-group
 				// SMARTS so functional groups around the center are locked in.
 				// `analysis.reactingAtomMapNums` stays as the ORIGINAL center
@@ -466,7 +466,7 @@ export class StructurePanelProvider {
 			if (preflight.parsed && preflight.analysis && !hasHardMappingIssues(preflight.analysis.mappingIssues)) {
 				const config = vscode.workspace.getConfiguration('smilesRenderer');
 				const radius = config.get<number>('retroTemplateRadius', 1);
-				const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'simple');
+				const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'rdchiral');
 				const analysis = preflight.analysis;
 				let promotedMapNums: Set<number> | undefined;
 				let extraReactantSeedIdxs: Set<number>[] | undefined;
@@ -599,8 +599,8 @@ export class StructurePanelProvider {
 		) {
 			const config = vscode.workspace.getConfiguration('smilesRenderer');
 			const radius = config.get<number>('retroTemplateRadius', 1);
-			const canonicalize = config.get<boolean>('canonicalizeTemplate', false);
-			const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'simple');
+			const canonicalize = config.get<boolean>('canonicalizeTemplate', true);
+			const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'rdchiral');
 			const analysis = render.analysis;
 			let promotedMapNums: Set<number> | undefined;
 			let extraReactantSeedIdxs: Set<number>[] | undefined;

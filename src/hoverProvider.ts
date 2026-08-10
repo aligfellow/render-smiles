@@ -226,8 +226,8 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 					) {
 						const config = vscode.workspace.getConfiguration('smilesRenderer');
 						const radius = config.get<number>('retroTemplateRadius', 1);
-						const canonicalize = config.get<boolean>('canonicalizeTemplate', false);
-						const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'simple');
+						const canonicalize = config.get<boolean>('canonicalizeTemplate', true);
+						const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'rdchiral');
 						const analysis = reactionAnalysis;
 						let promotedMapNums: Set<number> | undefined;
 						let extraReactantSeedIdxs: Set<number>[] | undefined;

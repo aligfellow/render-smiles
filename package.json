@@ -95,7 +95,7 @@
         },
         "smilesRenderer.canonicalizeTemplate": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Renumber retro-template atom map numbers canonically (1, 2, 3, …) in the order they first appear. Useful for building or matching against a template library (RDChiral / ASKCOS / AiZynthFinder style). When off, template map numbers are inherited directly from the source reaction — better for tracing template atoms back to the original mapped SMILES."
         },
         "smilesRenderer.templateStyle": {
@@ -105,7 +105,7 @@
             "Emit only element and map number per atom, e.g. [C:1]. Readable and compact.",
             "Emit element + H count + heavy-atom degree + formal charge per atom, e.g. [C;H0;D3;+0:1]. Matches the format used by RDChiral, ASKCOS, and AiZynthFinder retrosynthesis template libraries."
           ],
-          "default": "simple",
+          "default": "rdchiral",
           "description": "How much atom detail to include in retro-templates. 'simple' is readable; 'rdchiral' encodes each atom's local environment as SMARTS constraints so the template can be matched against a template library without collapsing distinct atom types."
         }
       }

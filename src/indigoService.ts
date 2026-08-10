@@ -110,10 +110,19 @@ export async function mapReaction(
 		}
 		return { mapped };
 	} catch (err) {
-		return { error: `Indigo automap failed: ${errMessage(err)}` };
+		return { error: friendlyMapError(errMessage(err)) };
 	} finally {
 		opts.delete();
 	}
+}
+
+/**
+ * Indigo's automap throws low-level valence/aromaticity errors on substrates
+ * its mapper can't handle (e.g. some boronate esters). Surface a message that
+ * makes sense in a hover/panel while keeping the raw detail in parentheses.
+ */
+function friendlyMapError(raw: string): string {
+	return `Indigo could not auto-map this reaction. Its mapper can't handle certain groups (e.g. some boronate esters). Provide a pre-mapped reaction SMILES (with [atom:n] labels) to analyze it. (Indigo: ${raw})`;
 }
 
 function errMessage(err: unknown): string {
@@ -213,11 +222,13 @@ export async function mapReactionBest(
 
 	const perms = permutations(reactants, cap);
 	const candidates: { mapped: string; score: number }[] = [];
+	let lastError: string | undefined;
 
 	for (const perm of perms) {
 		const permSmiles = perm.join('.') + rest;
 		const result = await mapReaction(permSmiles, mode);
 		if (!result.mapped) {
+			lastError = result.error;
 			continue;
 		}
 		let s: number;
@@ -231,7 +242,7 @@ export async function mapReactionBest(
 	}
 
 	if (candidates.length === 0) {
-		return { error: 'All mapping attempts failed.' };
+		return { error: lastError ?? 'Indigo could not auto-map this reaction.' };
 	}
 
 	// Stable pick: lowest score, first-encountered wins ties (i.e. the
