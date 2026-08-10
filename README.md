@@ -1,8 +1,8 @@
-# SMILES / SELFIES Renderer
+# MolView — SMILES & SELFIES Preview
 
 A Visual Studio Code extension that renders SMILES (Simplified Molecular Input Line Entry System) and SELFIES (SELF-referencIng Embedded Strings) as molecular structure diagrams on hover.
 
-Powered by **RDKit.js** for visualization and **@milicazm/selfies-js** for SELFIES support - industry-standard tools for professional-quality molecular representations.
+Powered by **RDKit.js** for visualization, **@milicazm/selfies-js** for SELFIES support, and **Indigo** for automatic atom mapping - industry-standard tools for professional-quality molecular representations.
 
 ## Features
 
@@ -13,10 +13,11 @@ Powered by **RDKit.js** for visualization and **@milicazm/selfies-js** for SELFI
 - **Interactive Actions**: Copy SMILES to clipboard or save structures as SVG files
 - **Molecule support**: Renders organic molecules, inorganic compounds, ions, stereochemistry, and multi-component systems (salts)
 - **Reaction support**: Displays complete reaction schemes with reactants, reagents, and products
-- **Mapped-reaction analysis**: For atom-mapped reactions, highlights broken (🔴), formed (🟢), and order-changed (🟠) bonds and reports a chemist-facing summary
+- **Mapped-reaction analysis**: For atom-mapped reactions, highlights broken (🔴), formed (🟢), and order-changed (🟠) bonds and reports a summary
 - **Automatic atom mapping**: Unmapped reactions are mapped on the fly using the Indigo toolkit
 - **Retrosynthesis templates**: Extract SMARTS retro-templates from mapped reactions in a compact `simple` style or a library-compatible `rdchiral` style (ASKCOS / AiZynthFinder)
-- **Simple SMARTS support**: Displays SMARTS pattern for reaction; due to rdkit.js limitations may not be able to display complex SMARTS
+- **SMARTS filter for reactions**: Substructure filters apply per-side (reactant / agent / product), highlight matched atoms directly in the reaction SVG with a purple halo, and show a badge indicating where the pattern hits
+- **Simple SMARTS support**: Visualize SMARTS pattern for reaction; due to rdkit.js limitations may not be able to display complex SMARTS
 - **Professional quality**: Publication-ready chemical structures with standardized scaling
 - **Works everywhere**: Supports all file types in VS Code
 
@@ -66,15 +67,45 @@ When you hover over or add a reaction SMILES with atom-map numbers (e.g. `[C:1].
   - 🔴 **Red** — bonds broken from reactant → product
   - 🟢 **Green** — bonds formed
   - 🟠 **Orange** — bonds whose order changed (e.g. single → double)
-- **Reaction center summary** — a chemist-facing count of broken / formed / changed bonds. Bonds that live entirely inside a departing leaving group (e.g. the six internal bonds of a Boc group during Boc deprotection) are correctly excluded from the count.
+- **Reaction center summary** — a count of broken / formed / changed bonds. Bonds that live entirely inside a departing leaving group (e.g. the six internal bonds of a Boc group during Boc deprotection) are excluded from the count.
 - **Mapping validation** — if two atoms share a map number but have different elements, the analyzer flags it.
 - **Retro-template** — a SMARTS retrosynthesis template extracted from the reaction, with a "Show template highlight" toggle on each reaction card.
 
-If your reaction is **unmapped**, the extension will automatically atom-map it using the Indigo toolkit (best-of-N over reactant orderings, scored by chemically meaningful bond changes).
+If your reaction is **unmapped**, the extension will atom-map it using the Indigo toolkit (best-of-N over reactant orderings, scored by chemically meaningful bond changes).
 
-**Example** — Boc deprotection reports `🔴 1 broken` (the N–C anchor), even though seven mapped bonds technically disappear when the whole Boc fragment departs.
+### SMARTS Substructure Filter
+
+Highlight a substructure across every hover preview and Structure Viewer card:
+
+1. **Set a pattern** in any of these ways:
+   - Click the **`SMARTS: …`** item in the status bar (bottom-right).
+   - Command Palette: `Cmd+Shift+P` / `Ctrl+Shift+P` → "SMILES: Set SMARTS Substructure Filter".
+   - In the Structure Viewer, type into the **SMARTS** bar at the top and click **Apply** (or press Enter).
+2. **See matches**:
+   - Matching atoms and bonds are drawn with a **purple halo** in the structure SVG.
+   - For reactions, the filter is applied **per side** (reactant / agent / product), and a badge shows where it hit (e.g. `✓ reactant + product`).
+   - Molecule cards show a `✓ Match` / `✗ No match` badge.
+3. **Clear** the filter by clicking **Clear** in the viewer, or by setting an empty pattern.
+
+Example patterns: `c1ccccc1` (benzene ring), `[OH]` (hydroxyl), `C(=O)N` (amide).
 
 ## Settings
+
+All settings live under the `smilesRenderer.*` namespace. To change them:
+
+- **Settings UI**: open Settings with `Cmd+,` (Mac) / `Ctrl+,` (Windows/Linux), then search for `smilesRenderer` (or browse to **Extensions → MolView - SMILES & SELFIES Preview**).
+- **Command Palette**: `Cmd+Shift+P` / `Ctrl+Shift+P` → "Preferences: Open Settings (UI)".
+- **settings.json**: `Cmd+Shift+P` / `Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)" and add the keys directly, e.g.:
+
+  ```jsonc
+  {
+    "smilesRenderer.retroTemplateRadius": 2,
+    "smilesRenderer.templateStyle": "rdchiral",
+    "smilesRenderer.canonicalizeTemplate": true
+  }
+  ```
+
+Settings can be scoped to **User** (all projects) or **Workspace** (current project only) via the tabs at the top of the Settings UI.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -122,7 +153,7 @@ CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
 ## Requirements
 
 - Visual Studio Code 1.74.0 or higher
-- ~15MB disk space for RDKit.js library
+- ~15–20MB disk space for the bundled RDKit.js and Indigo modules
 
 ## Supported Features
 
@@ -168,22 +199,58 @@ CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
 
 - The extension uses pattern matching to detect SMILES/SELFIES strings
 - Invalid SMILES are silently ignored (no error messages)
-- Text abbreviations in reaction SMILES are not supported
+- Text abbreviations in reaction SMILES are not supported (mapping will fail for reactions containing these)
 - Large molecules (>100 atoms) may render slowly on first load
 - SELFIES from Python library with underscore syntax (e.g., `[Branch1_2]`) may not work with all features
+
+### Reactions & Atom Mapping
+
+- **Automatic mapping is heuristic.** Indigo's `automap` can mis-assign atoms when a reaction contains multiple look-alike fragments (e.g. two similar aryl rings in a Suzuki coupling). Best-of-N over reactant orderings mitigates this, but the search is capped (default 6 permutations), so reactions with many equivalent reactants may still be mapped incorrectly.
+- **Redox / valence-changing centers may be left unmapped.** By default Indigo's `automap` considers atom charge and valence when matching (its `ignore_charges` / `ignore_valence` options exist precisely to relax this). As a result, an atom whose charge or valence changes drastically may not be matched to its counterpart and can be dropped from the mapping entirely. When that happens the reacting atom carries no map number, so the reaction center comes up empty ("no bond changes detected") even though a real change occurred. Affected families include nitro → amine, azide → amine, nitrile → amine, N-oxide and sulfoxide/sulfone reduction/oxidation, diazonium chemistry, and ozonolysis (C=C cleaved to two C=O). Supplying a pre-mapped reaction SMILES (with explicit `[X:n]` labels) sidesteps this.
+- **Symmetric-atom ambiguity.** When equivalent ring atoms get their map numbers swapped between sides, the analyzer detects and masks the artifact, but surfaces an "ambiguous atom mapping" note — re-mapping may yield a cleaner template.
+- **Inconsistent mappings are not analyzed.** If the same map number labels different elements on the two sides, reaction-center analysis is flagged as unreliable and retro-template extraction is skipped.
+- **Atom map `0` means "unmapped".** RDKit (used for parsing) represents an unset atom-map as `0`, so an atom written as `[C:0]` is indistinguishable from `[C]` — it won't appear in the reaction center or the retro-template. Use `1` or higher for atoms you want tracked.
+- **Stereochemistry is not captured.** Reaction-center analysis and retro-templates encode connectivity and atom environment (element, H-count, degree, charge, aromaticity) only — chirality (`@`/`@@`) and double-bond geometry (`/`, `\`) are ignored.
+- **Special-group promotion uses a fixed list.** Only a curated set of reactive groups (carbonyls, sulfonyls, phosphoryls, halogens, …) is auto-promoted into templates; reactive motifs outside this set won't be locked in as intact environments.
+- **Reagents/agents must be valid SMILES.** Text conditions like "NaBH4" or "reflux" are not parsed — use proper SMILES, or the empty `reactants>>products` form for structure-free conditions.
 
 ## Release Notes
 
 ### 0.1.0
 
 - **Atom-mapped reaction analysis** with reaction-center highlighting (broken / formed / changed bonds)
-- **Automatic atom mapping** for unmapped reactions via Indigo
+- **Automatic atom mapping** for unmapped reactions via Indigo (best-of-N over reactant orderings)
 - **Retrosynthesis template extraction** (`simple` and `rdchiral` styles) with configurable radius
+- **SMARTS substructure filter** for molecules and reactions, with per-side matching and purple-halo highlighting
 - Correct handling of leaving groups (e.g. Boc removal reports 1 broken bond, not 7)
+- Detection and masking of symmetric-atom mapping ambiguities (e.g. equivalent ring atoms swapped between sides), with an "ambiguous atom mapping" note
+- Full-width reaction cards in the Structure Viewer so long reaction schemes aren't squeezed into narrow columns
 - 3 new settings: `retroTemplateRadius`, `templateStyle`, `canonicalizeTemplate`
-- 246 unit tests across 5 suites
+- 262 unit tests across 5 suites
 
-### 0.0.1 (Initial Release)
+### 0.0.7
+
+- Keyboard shortcut changed to `Cmd+Option+V` (Mac) / `Ctrl+Alt+V` (Windows/Linux) to avoid conflicts
+- Fixed Structure Viewer not auto-opening on the shortcut
+
+### 0.0.6
+
+- **SELFIES support** with automatic detection and conversion to SMILES
+- **Physicochemical properties** on each card: MW, LogP, HBD, HBA, RotB, TPSA
+- **Interactive actions**: Copy SMILES, Save as SVG, per-card and Clear All / Export All
+- Multi-component molecule support (salts, mixtures with `.`)
+
+### 0.0.5
+
+- Simple reaction SMARTS support with atom mapping
+- Improved reaction rendering (Kekulé structures, coordinate generation)
+
+### 0.0.4
+
+- Performance: hover debouncing, SMILES canonicalization caching, cache invalidation on edits
+- Added extension icon
+
+### 0.0.2 (Initial Release)
 
 - SMILES molecule visualization with hover
 - Chemical reaction rendering

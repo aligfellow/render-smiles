@@ -3,6 +3,7 @@ import { MoleculeRenderer } from './moleculeRenderer';
 import { SmartsState } from './smartsState';
 import { extractRetroTemplate, canonicalizeMapNums } from './templateExtractor';
 import { mapReactionBest } from './indigoService';
+import { hasHardMappingIssues } from './reactionAnalyzer';
 
 interface Structure {
 	smiles: string;
@@ -17,6 +18,11 @@ interface Structure {
 	originalSmiles?: string;
 	/** undefined = SMARTS not active; true/false = match result */
 	hasSmartMatch?: boolean;
+	/**
+	 * Reaction-specific: per-side SMARTS match. Populated only for reactions
+	 * when a SMARTS filter is active. `hasSmartMatch` above is the OR of these.
+	 */
+	reactionSmartsSides?: { reactant: boolean; agent: boolean; product: boolean };
 	properties?: {
 		molecularWeight: string;
 		logP: string;
@@ -34,7 +40,11 @@ interface Structure {
 		formed: number;
 		changed: number;
 		mapped: boolean;
-		mappingIssues: { mapNum: number; reactantSymbol: string; productSymbol: string }[];
+		mappingIssues: Array<
+			| { kind: 'elementMismatch'; mapNum: number; reactantSymbol: string; productSymbol: string }
+			| { kind: 'duplicateMapNum'; mapNum: number; side: 'reactant' | 'product' }
+			| { kind: 'symmetricSwap'; mapNums: number[] }
+		>;
 	};
 	/**
 	 * Reaction-specific: whether to draw the reaction-center highlights on
@@ -149,6 +159,13 @@ export class StructurePanelProvider {
 							this._smartsState.pattern = null;
 						}
 						break;
+					case 'applySmarts': {
+						if (this._smartsState) {
+							const trimmed = String(message.pattern ?? '').trim();
+							this._smartsState.pattern = trimmed || null;
+						}
+						break;
+					}
 					case 'setSmarts':
 						this._promptForSmarts();
 						break;
@@ -206,6 +223,7 @@ export class StructurePanelProvider {
 		const isReaction = smiles.includes('>');
 		let svg: string | null;
 		let hasSmartMatch: boolean | undefined;
+		let reactionSmartsSides: Structure['reactionSmartsSides'];
 		let reactionSummary: Structure['reactionSummary'];
 		let retroTemplate: string | undefined;
 		let retroTemplateRadius: number | undefined;
@@ -213,9 +231,20 @@ export class StructurePanelProvider {
 		const showReactionCenter = isReaction ? true : undefined;
 
 		if (isReaction) {
-			const result = await this._moleculeRenderer.renderMappedReaction(smiles, { showHighlights: true });
+			const result = await this._moleculeRenderer.renderMappedReaction(smiles, {
+				showHighlights: true,
+				smartsHighlight: activeSmarts,
+			});
 			svg = result.svg;
 			reactionSummary = this._buildReactionSummary(result);
+
+			if (activeSmarts) {
+				const m = await this._moleculeRenderer.matchSmartsAgainstReaction(smiles, activeSmarts);
+				if (m.smartsValid) {
+					reactionSmartsSides = { reactant: m.reactantMatch, agent: m.agentMatch, product: m.productMatch };
+					hasSmartMatch = m.hasMatch;
+				}
+			}
 
 			// Extract a retro-template only when we have a clean mapping AND
 			// something actually reacted — matching the hover behaviour.
@@ -224,7 +253,7 @@ export class StructurePanelProvider {
 				result.analysis &&
 				(result.analysis.reactingAtomMapNums.size > 0 ||
 					result.analysis.leavingGroupMapNums.size > 0) &&
-				result.analysis.mappingIssues.length === 0
+				!hasHardMappingIssues(result.analysis.mappingIssues)
 			) {
 				const config = vscode.workspace.getConfiguration('smilesRenderer');
 				const radius = config.get<number>('retroTemplateRadius', 1);
@@ -295,6 +324,7 @@ export class StructurePanelProvider {
 			svg,
 			timestamp: Date.now(),
 			hasSmartMatch,
+			reactionSmartsSides,
 			properties,
 			reactionSummary,
 			showReactionCenter,
@@ -318,7 +348,7 @@ export class StructurePanelProvider {
 			// Skip bonds that live entirely inside a leaving group — they are
 			// bookkeeping artefacts of the fragment departing intact, not
 			// chemically meaningful bond changes.
-			if (bc.internal) { continue; }
+			if (bc.internal || bc.masked) { continue; }
 			counts[bc.kind]++;
 		}
 		return {
@@ -326,11 +356,24 @@ export class StructurePanelProvider {
 			formed: counts.formed,
 			changed: counts.changed,
 			mapped: true,
-			mappingIssues: result.analysis.mappingIssues.map(i => ({
-				mapNum: i.mapNum,
-				reactantSymbol: i.reactantSymbol,
-				productSymbol: i.productSymbol,
-			})),
+			mappingIssues: result.analysis.mappingIssues.map(i => {
+				if (i.kind === 'elementMismatch') {
+					return {
+						kind: 'elementMismatch' as const,
+						mapNum: i.mapNum,
+						reactantSymbol: i.reactantSymbol,
+						productSymbol: i.productSymbol,
+					};
+				}
+				if (i.kind === 'duplicateMapNum') {
+					return {
+						kind: 'duplicateMapNum' as const,
+						mapNum: i.mapNum,
+						side: i.side,
+					};
+				}
+				return { kind: 'symmetricSwap' as const, mapNums: [...i.mapNums] };
+			}),
 		};
 	}
 
@@ -351,9 +394,30 @@ export class StructurePanelProvider {
 		const smarts = this._smartsState?.pattern ?? null;
 
 		await Promise.all(this._structures.map(async structure => {
-			// Skip reactions — SMARTS substructure search doesn't apply
 			if (structure.smiles.includes('>')) {
-				structure.hasSmartMatch = undefined;
+				if (smarts) {
+					const m = await this._moleculeRenderer.matchSmartsAgainstReaction(structure.smiles, smarts);
+					if (m.smartsValid) {
+						structure.reactionSmartsSides = { reactant: m.reactantMatch, agent: m.agentMatch, product: m.productMatch };
+						structure.hasSmartMatch = m.hasMatch;
+					} else {
+						structure.reactionSmartsSides = undefined;
+						structure.hasSmartMatch = undefined;
+					}
+				} else {
+					structure.reactionSmartsSides = undefined;
+					structure.hasSmartMatch = undefined;
+				}
+				const rerender = await this._moleculeRenderer.renderMappedReaction(
+					structure.smiles,
+					{
+						showHighlights: structure.showReactionCenter ?? true,
+						smartsHighlight: smarts,
+					}
+				);
+				if (rerender.svg) {
+					structure.svg = rerender.svg;
+				}
 				return;
 			}
 
@@ -399,7 +463,7 @@ export class StructurePanelProvider {
 				structure.smiles,
 				{ showHighlights: false }
 			);
-			if (preflight.parsed && preflight.analysis && preflight.analysis.mappingIssues.length === 0) {
+			if (preflight.parsed && preflight.analysis && !hasHardMappingIssues(preflight.analysis.mappingIssues)) {
 				const config = vscode.workspace.getConfiguration('smilesRenderer');
 				const radius = config.get<number>('retroTemplateRadius', 1);
 				const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'simple');
@@ -433,11 +497,13 @@ export class StructurePanelProvider {
 				});
 			}
 		}
+		const activeSmartsForRerender = this._smartsState?.pattern ?? null;
 		const result = await this._moleculeRenderer.renderMappedReaction(
 			structure.smiles,
 			{
 				showHighlights: structure.showReactionCenter ?? true,
 				templateHighlight,
+				smartsHighlight: activeSmartsForRerender,
 			}
 		);
 		if (result.svg) {
@@ -468,7 +534,7 @@ export class StructurePanelProvider {
 				title: 'Mapping atoms with Indigo…',
 				cancellable: false,
 			},
-			// Best-of-N over reactant orderings. Indigo's MCS mapper is
+			// Best-of-N over reactant orderings. Indigo's automap is
 			// order-sensitive; permuting reactants and picking the mapping
 			// with the fewest bond changes works around cases where two
 			// structurally-similar fragments (e.g. two phenyl rings in a
@@ -481,6 +547,11 @@ export class StructurePanelProvider {
 				// Score by chemically meaningful bond changes only; a mapping
 				// that departs a large leaving group intact would otherwise be
 				// unfairly penalised by all the bookkeeping internal bonds.
+				// Masked swap artifacts DO count here on purpose: a mapping
+				// that needs swap-unwinding is more suspect than one that
+				// doesn't, so counting those changes lets best-of-N prefer the
+				// cleaner mapping (e.g. picking the correct pairing of two
+				// look-alike rings in a Suzuki coupling).
 				return preview.analysis
 					? preview.analysis.bondChanges.filter(bc => !bc.internal).length
 					: null;
@@ -507,10 +578,10 @@ export class StructurePanelProvider {
 		structure.retroTemplate = undefined;
 		structure.retroTemplateRadius = undefined;
 
-		// Re-render with reaction-center highlights on.
+		const activeSmartsForMap = this._smartsState?.pattern ?? null;
 		const render = await this._moleculeRenderer.renderMappedReaction(
 			structure.smiles,
-			{ showHighlights: true }
+			{ showHighlights: true, smartsHighlight: activeSmartsForMap }
 		);
 		if (render.svg) {
 			structure.svg = render.svg;
@@ -524,7 +595,7 @@ export class StructurePanelProvider {
 			render.analysis &&
 			(render.analysis.reactingAtomMapNums.size > 0 ||
 				render.analysis.leavingGroupMapNums.size > 0) &&
-			render.analysis.mappingIssues.length === 0
+			!hasHardMappingIssues(render.analysis.mappingIssues)
 		) {
 			const config = vscode.workspace.getConfiguration('smilesRenderer');
 			const radius = config.get<number>('retroTemplateRadius', 1);
@@ -588,10 +659,25 @@ export class StructurePanelProvider {
 			const displaySmiles = structure.originalSmiles ?? structure.smiles;
 			const mappedSmiles = structure.originalSmiles ? structure.smiles : null;
 
-			// Match badge — only shown when a SMARTS pattern is active and not a reaction
-			const smartsBadgeHtml = (activeSmarts !== null && !isReaction)
-				? `<span class="match-badge ${structure.hasSmartMatch ? 'match' : 'no-match'}" title="${structure.hasSmartMatch ? 'Matches SMARTS pattern' : 'Does not match SMARTS pattern'}">${structure.hasSmartMatch ? '✓ Match' : '✗ No match'}</span>`
-				: '';
+			// Match badge — shown when a SMARTS pattern is active. For
+			// reactions, the label lists which sides matched.
+			let smartsBadgeHtml = '';
+			if (activeSmarts !== null) {
+				if (isReaction && structure.reactionSmartsSides) {
+					const s = structure.reactionSmartsSides;
+					const hits: string[] = [];
+					if (s.reactant) { hits.push('reactant'); }
+					if (s.agent) { hits.push('agent'); }
+					if (s.product) { hits.push('product'); }
+					if (hits.length > 0) {
+						smartsBadgeHtml = `<span class="match-badge match" title="Matches SMARTS on: ${hits.join(', ')}">✓ ${hits.join(' + ')}</span>`;
+					} else {
+						smartsBadgeHtml = `<span class="match-badge no-match" title="No side matches SMARTS pattern">✗ No match</span>`;
+					}
+				} else if (!isReaction) {
+					smartsBadgeHtml = `<span class="match-badge ${structure.hasSmartMatch ? 'match' : 'no-match'}" title="${structure.hasSmartMatch ? 'Matches SMARTS pattern' : 'Does not match SMARTS pattern'}">${structure.hasSmartMatch ? '✓ Match' : '✗ No match'}</span>`;
+				}
+			}
 
 			// Per-reaction toggle for the reaction-center highlights. Only
 			// meaningful once a mapping exists — before that there's nothing
@@ -635,10 +721,32 @@ export class StructurePanelProvider {
 					reactionSummaryHtml = `<div class="reaction-summary"><strong>Reaction center:</strong> ${summary}</div>`;
 
 					if (structure.reactionSummary.mappingIssues.length > 0) {
-						const details = structure.reactionSummary.mappingIssues
-							.map(i => `<code>:${i.mapNum}</code> = ${i.reactantSymbol}→${i.productSymbol}`)
-							.join(', ');
-						reactionSummaryHtml += `<div class="mapping-warning">⚠️ <strong>Invalid atom mapping</strong>: ${details}. The same map number labels different elements on the two sides — the reaction center above is likely wrong.</div>`;
+						const mismatches = structure.reactionSummary.mappingIssues
+							.filter((i): i is Extract<typeof i, { kind: 'elementMismatch' }> => i.kind === 'elementMismatch');
+						const duplicates = structure.reactionSummary.mappingIssues
+							.filter((i): i is Extract<typeof i, { kind: 'duplicateMapNum' }> => i.kind === 'duplicateMapNum');
+						const soft = structure.reactionSummary.mappingIssues
+							.filter((i): i is Extract<typeof i, { kind: 'symmetricSwap' }> => i.kind === 'symmetricSwap');
+						if (mismatches.length > 0) {
+							const details = mismatches
+								.map(i => `<code>:${i.mapNum}</code> = ${i.reactantSymbol}→${i.productSymbol}`)
+								.join(', ');
+							reactionSummaryHtml += `<div class="mapping-warning">⚠️ <strong>Invalid atom mapping</strong>: ${details}. The same map number labels different elements on the two sides — the reaction center above is likely wrong.</div>`;
+						}
+						if (duplicates.length > 0) {
+							const details = [...new Set(duplicates.map(i => i.mapNum))]
+								.sort((a, b) => a - b)
+								.map(n => `<code>:${n}</code>`)
+								.join(', ');
+							reactionSummaryHtml += `<div class="mapping-warning">⚠️ <strong>Invalid atom mapping</strong>: map number(s) ${details} label more than one atom on the same side. The mapping isn't a valid one-to-one correspondence — the reaction center above is unreliable.</div>`;
+						}
+						if (soft.length > 0) {
+							const mapNums = [...new Set(soft.flatMap(i => i.mapNums))]
+								.sort((a, b) => a - b)
+								.map(n => `<code>:${n}</code>`)
+								.join(', ');
+							reactionSummaryHtml += `<div class="mapping-info">ℹ️ <strong>Ambiguous atom mapping</strong>: symmetric ring atoms ${mapNums} appear to have swapped map numbers between sides. The reaction center has been adjusted; re-mapping may give a cleaner template.</div>`;
+						}
 					}
 				} else {
 					reactionSummaryHtml = `<div class="reaction-summary hint"><em>Atom mapping required for reaction-center analysis (e.g. <code>[C:1]=[O:2]>>[C:1][OH:2]</code>)</em></div>`;
@@ -668,12 +776,15 @@ export class StructurePanelProvider {
 				</div>
 			` : '';
 
-			const cardClass = activeSmarts !== null && !isReaction
+			const cardClass = activeSmarts !== null
 				? (structure.hasSmartMatch ? 'structure-card match' : 'structure-card no-match')
 				: 'structure-card';
+			// Reactions are horizontally long — let them span the full grid
+			// width so their renders never get squeezed into a narrow column.
+			const cardClassFull = isReaction ? `${cardClass} reaction-card` : cardClass;
 
 			return `
-				<div class="${cardClass}" data-smiles="${this._escapeHtml(displaySmiles)}"${mappedSmiles ? ` data-mapped-smiles="${this._escapeHtml(mappedSmiles)}"` : ''} data-svg="${base64Svg}" data-timestamp="${structure.timestamp}">
+				<div class="${cardClassFull}" data-smiles="${this._escapeHtml(displaySmiles)}"${mappedSmiles ? ` data-mapped-smiles="${this._escapeHtml(mappedSmiles)}"` : ''} data-svg="${base64Svg}" data-timestamp="${structure.timestamp}">
 					<div class="structure-header">
 						<div class="smiles-stack">
 							<code class="smiles-code">${this._escapeHtml(displaySmiles)}</code>
@@ -737,6 +848,9 @@ export class StructurePanelProvider {
 			display: grid;
 			grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
 			gap: 16px;
+		}
+		.reaction-card {
+			grid-column: 1 / -1;
 		}
 		.structure-card {
 			border: 1px solid var(--vscode-panel-border);
@@ -895,17 +1009,33 @@ export class StructurePanelProvider {
 			color: var(--vscode-descriptionForeground);
 			white-space: nowrap;
 		}
-		.smarts-pattern-display {
+		.smarts-input {
+			flex: 1;
+			min-width: 160px;
 			font-family: var(--vscode-editor-font-family);
 			font-size: 12px;
-			color: var(--vscode-textLink-foreground);
-			background: var(--vscode-textCodeBlock-background);
-			padding: 1px 6px;
+			color: var(--vscode-input-foreground);
+			background: var(--vscode-input-background);
+			border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+			padding: 3px 6px;
 			border-radius: 3px;
-			flex: 1;
+		}
+		.smarts-input:focus {
+			outline: 1px solid var(--vscode-focusBorder);
+			outline-offset: -1px;
+		}
+		.smarts-apply-btn {
+			background: var(--vscode-button-background);
+			color: var(--vscode-button-foreground);
+			border: none;
+			font-size: 11px;
+			cursor: pointer;
+			padding: 3px 10px;
+			border-radius: 2px;
 			white-space: nowrap;
-			overflow: hidden;
-			text-overflow: ellipsis;
+		}
+		.smarts-apply-btn:hover {
+			background: var(--vscode-button-hoverBackground);
 		}
 		.smarts-match-count {
 			color: var(--vscode-descriptionForeground);
@@ -921,7 +1051,11 @@ export class StructurePanelProvider {
 			border-radius: 2px;
 			white-space: nowrap;
 		}
-		.smarts-clear-btn:hover {
+		.smarts-clear-btn:disabled {
+			opacity: 0.4;
+			cursor: not-allowed;
+		}
+		.smarts-clear-btn:hover:not(:disabled) {
 			background: var(--vscode-list-hoverBackground);
 		}
 		.match-badge {
@@ -997,22 +1131,44 @@ export class StructurePanelProvider {
 			padding: 0 4px;
 			border-radius: 2px;
 		}
+		.mapping-info {
+			margin-top: 6px;
+			padding: 6px 10px;
+			font-size: 11px;
+			background: #3b82f622;
+			border-left: 3px solid #3b82f6;
+			border-radius: 2px;
+			color: var(--vscode-editor-foreground);
+			line-height: 1.4;
+		}
+		.mapping-info code {
+			font-family: var(--vscode-editor-font-family);
+			background: rgba(255, 255, 255, 0.08);
+			padding: 0 4px;
+			border-radius: 2px;
+		}
 	</style>
 </head>
 <body>
 	<div class="toolbar">
 		<button onclick="clearAll()">Clear All</button>
 		<button onclick="exportStructures()">Export All</button>
-		<button onclick="setSmarts()">Set SMARTS Filter</button>
 		<span class="count-badge">${this._structures.length} structure${this._structures.length !== 1 ? 's' : ''}</span>
 	</div>
-	${activeSmarts ? `
 	<div class="smarts-bar">
-		<span class="smarts-label">SMARTS filter:</span>
-		<code class="smarts-pattern-display">${this._escapeHtml(activeSmarts)}</code>
-		<span class="smarts-match-count">${matchCount} / ${this._structures.filter(s => !s.smiles.includes('>')).length} match</span>
-		<button class="smarts-clear-btn" onclick="clearSmarts()">✕ Clear</button>
-	</div>` : ''}
+		<span class="smarts-label">SMARTS:</span>
+		<input
+			id="smartsInput"
+			class="smarts-input"
+			type="text"
+			value="${activeSmarts ? this._escapeHtml(activeSmarts) : ''}"
+			placeholder="e.g. C(=O)N or [OH] or c1ccccc1"
+			onkeydown="if (event.key === 'Enter') { event.preventDefault(); applySmarts(); }"
+		/>
+		<button class="smarts-apply-btn" onclick="applySmarts()">Apply</button>
+		<button class="smarts-clear-btn" onclick="clearSmarts()" ${activeSmarts ? '' : 'disabled'}>Clear</button>
+		${activeSmarts ? `<span class="smarts-match-count">${matchCount} / ${this._structures.length} match</span>` : ''}
+	</div>
 	
 	${this._structures.length === 0 
 		? '<div class="empty-state">No structures added yet.<br/>Click on a SMILES string and press cmd + m to add it here.</div>'
@@ -1062,7 +1218,15 @@ export class StructurePanelProvider {
 			vscode.postMessage({ command: 'setSmarts' });
 		}
 
+		function applySmarts() {
+			const input = document.getElementById('smartsInput');
+			const pattern = input ? input.value : '';
+			vscode.postMessage({ command: 'applySmarts', pattern });
+		}
+
 		function clearSmarts() {
+			const input = document.getElementById('smartsInput');
+			if (input) { input.value = ''; }
 			vscode.postMessage({ command: 'clearSmarts' });
 		}
 

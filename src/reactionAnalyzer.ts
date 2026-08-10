@@ -91,6 +91,14 @@ export interface BondChange {
 	 * chemically meaningful count should filter with `!internal`.
 	 */
 	internal?: boolean;
+	/**
+	 * True when the analyzer detected this bond change is a mapping
+	 * artifact (paired broken+formed swap around structurally equivalent
+	 * atoms — see `detectSymmetricSwaps`) rather than real chemistry.
+	 * Excluded from counts, highlights, routing, and template extraction.
+	 * Surfaced separately via `ReactionCenter.mappingIssues`.
+	 */
+	masked?: boolean;
 }
 
 export type RgbColor = [number, number, number];
@@ -129,21 +137,54 @@ export interface ReactionCenter {
 	/** One entry per product component, in original order. */
 	productHighlights: ComponentHighlight[];
 	/**
-	 * Non-empty when the input atom mapping is chemically inconsistent — e.g.,
-	 * the same map number labels different elements on the two sides. When
-	 * this is populated, the bondChanges and highlights should be treated as
-	 * unreliable; the mapping itself is broken.
+	 * Non-empty when the input atom mapping has quality problems. Two kinds:
+	 *   • `elementMismatch` — the same map number labels different elements on
+	 *     the two sides (chemically impossible; the mapping is broken).
+	 *   • `symmetricSwap` — a pair of "broken"+"formed" bond changes was
+	 *     detected in which two structurally equivalent atoms simply swapped
+	 *     their bonding partners (typical of aromatic rings with symmetric
+	 *     atoms whose map numbers were assigned independently per side). We
+	 *     mask the swap out of the reaction center so the template reflects
+	 *     real chemistry, but surface the issue so the user knows the input
+	 *     mapping is ambiguous and could be re-computed.
 	 */
 	mappingIssues: MappingIssue[];
 }
 
-export interface MappingIssue {
+export type MappingIssue = ElementMismatchIssue | DuplicateMapNumIssue | SymmetricSwapIssue;
+
+export interface ElementMismatchIssue {
+	kind: 'elementMismatch';
 	mapNum: number;
-	/** Atomic-number → element-symbol on each side (may differ, hence the issue). */
+	/** Atomic-number → element-symbol on each side (differ, hence the issue). */
 	reactantSymbol: string;
 	productSymbol: string;
 	reactantAtomicNum: number;
 	productAtomicNum: number;
+}
+
+export interface DuplicateMapNumIssue {
+	kind: 'duplicateMapNum';
+	mapNum: number;
+	/** Side on which the map number is reused across multiple atoms. */
+	side: 'reactant' | 'product';
+}
+
+export interface SymmetricSwapIssue {
+	kind: 'symmetricSwap';
+	/** All map numbers involved in the detected swap(s). */
+	mapNums: number[];
+}
+
+/**
+ * A "hard" mapping issue means the mapping is chemically inconsistent
+ * (same map number labels different elements). In that case downstream
+ * analysis and template extraction should be skipped. "Soft" issues (e.g.
+ * `symmetricSwap`) are informational — the analyzer already compensated
+ * for them, so callers should still surface the warning but proceed.
+ */
+export function hasHardMappingIssues(issues: readonly MappingIssue[]): boolean {
+	return issues.some(i => i.kind === 'elementMismatch' || i.kind === 'duplicateMapNum');
 }
 
 // ─── Palette (v0.1 defaults; will be overridable via settings later) ─────
@@ -524,29 +565,51 @@ function zSymbol(z: number): string {
  * atoms; reusing the same map number for atoms of different elements (e.g.
  * `I:1` on the reactant side and `Br:1` on the product side) is chemically
  * impossible and usually indicates a bug in whatever produced the mapping.
+ * We also flag a map number reused across *multiple atoms on the same side*
+ * (breaks the bijection — e.g. a degenerate automap that assigns one map
+ * number to two product oxygens), which otherwise silently corrupts the
+ * bond diff.
  *
  * Returns one issue per offending map number.
  */
 export function validateMapping(parsed: ParsedReaction): MappingIssue[] {
 	const reactantSide = new Map<number, number>(); // mapNum → atomicNum
 	const productSide = new Map<number, number>();
-	const record = (comps: ParsedComponent[], into: Map<number, number>) => {
+	const reactantCounts = new Map<number, number>(); // mapNum → occurrences
+	const productCounts = new Map<number, number>();
+	const record = (
+		comps: ParsedComponent[],
+		into: Map<number, number>,
+		counts: Map<number, number>,
+	) => {
 		for (const comp of comps) {
 			for (const atom of comp.atoms) {
 				if (atom.mapNum > 0) {
 					into.set(atom.mapNum, atom.atomicNum);
+					counts.set(atom.mapNum, (counts.get(atom.mapNum) ?? 0) + 1);
 				}
 			}
 		}
 	};
-	record(parsed.reactants, reactantSide);
-	record(parsed.products, productSide);
+	record(parsed.reactants, reactantSide, reactantCounts);
+	record(parsed.products, productSide, productCounts);
 
-	const issues: MappingIssue[] = [];
+	const issues: Array<ElementMismatchIssue | DuplicateMapNumIssue> = [];
+	for (const [mapNum, count] of reactantCounts) {
+		if (count > 1) {
+			issues.push({ kind: 'duplicateMapNum', mapNum, side: 'reactant' });
+		}
+	}
+	for (const [mapNum, count] of productCounts) {
+		if (count > 1) {
+			issues.push({ kind: 'duplicateMapNum', mapNum, side: 'product' });
+		}
+	}
 	for (const [mapNum, rZ] of reactantSide) {
 		const pZ = productSide.get(mapNum);
 		if (pZ !== undefined && rZ !== pZ) {
 			issues.push({
+				kind: 'elementMismatch',
 				mapNum,
 				reactantAtomicNum: rZ,
 				productAtomicNum: pZ,
@@ -580,6 +643,130 @@ function bondOrderEquivalent(a: BondRef, b: BondRef): boolean {
 		return true;
 	}
 	return a.order === b.order;
+}
+
+/**
+ * Detect pairs of broken+formed mapped-mapped bond changes that represent
+ * a "swap" of equivalent atoms — e.g. an aromatic ring in which two `cH`
+ * carbons were assigned each other's map numbers on the product side.
+ *
+ * A swap pair is: one broken bond and one formed bond that share exactly
+ * one atom-map (the "pivot"), whose two other endpoints are structurally
+ * equivalent (same element, aromaticity, H-count, charge) on their
+ * respective sides, whose bond orders match, AND whose three atoms all
+ * live in the *same reactant component*. The same-component guard is what
+ * limits masking to genuine intra-ring symmetry ambiguities (pyrazole's
+ * two `cH` carbons swapping) and rejects cross-fragment mismappings — e.g.
+ * a Suzuki coupling where two look-alike phenyl rings on *different*
+ * molecules get their identities swapped, which is a real (wrong) mapping
+ * we must not silently paper over.
+ *
+ * Returns a single `symmetricSwap` issue listing every map number involved,
+ * or `null` if no swaps were detected.
+ */
+function detectSymmetricSwaps(
+	parsed: ParsedReaction,
+	bondChanges: BondChange[],
+): SymmetricSwapIssue | null {
+	const rAtoms = new Map<number, ParsedAtom>();
+	const pAtoms = new Map<number, ParsedAtom>();
+	const rComponent = new Map<number, number>(); // reactant mapNum → componentIdx
+	const fill = (comps: ParsedComponent[], into: Map<number, ParsedAtom>) => {
+		for (const comp of comps) {
+			for (const atom of comp.atoms) {
+				if (atom.mapNum > 0) {
+					into.set(atom.mapNum, atom);
+				}
+			}
+		}
+	};
+	fill(parsed.reactants, rAtoms);
+	fill(parsed.products, pAtoms);
+	parsed.reactants.forEach((comp, componentIdx) => {
+		for (const atom of comp.atoms) {
+			if (atom.mapNum > 0) {
+				rComponent.set(atom.mapNum, componentIdx);
+			}
+		}
+	});
+
+	const equivalent = (a: ParsedAtom, b: ParsedAtom): boolean =>
+		a.atomicNum === b.atomicNum &&
+		a.aromatic === b.aromatic &&
+		a.numHs === b.numHs &&
+		a.charge === b.charge;
+
+	const byAtom = new Map<number, BondChange[]>();
+	for (const bc of bondChanges) {
+		if (bc.internal || bc.external || bc.masked) {
+			continue;
+		}
+		for (const m of [bc.mapA, bc.mapB]) {
+			let list = byAtom.get(m);
+			if (!list) {
+				list = [];
+				byAtom.set(m, list);
+			}
+			list.push(bc);
+		}
+	}
+
+	const involved = new Set<number>();
+	let anyMasked = false;
+
+	for (const [pivot, list] of byAtom) {
+		for (const bBond of list) {
+			if (bBond.kind !== 'broken' || bBond.masked) {
+				continue;
+			}
+			const otherB = bBond.mapA === pivot ? bBond.mapB : bBond.mapA;
+			for (const fBond of list) {
+				if (fBond.kind !== 'formed' || fBond.masked) {
+					continue;
+				}
+				const otherF = fBond.mapA === pivot ? fBond.mapB : fBond.mapA;
+				if (otherB === otherF) {
+					continue;
+				}
+				const rOther = rAtoms.get(otherB);
+				const pOther = pAtoms.get(otherF);
+				if (!rOther || !pOther || !equivalent(rOther, pOther)) {
+					continue;
+				}
+				if ((bBond.beforeOrder ?? 0) !== (fBond.afterOrder ?? 0)) {
+					continue;
+				}
+				// Genuine symmetry ambiguity is intra-component: all three
+				// atoms must belong to the same reactant molecule. Cross-
+				// fragment "swaps" are real mismappings, not ring symmetry.
+				const cPivot = rComponent.get(pivot);
+				const cOtherB = rComponent.get(otherB);
+				const cOtherF = rComponent.get(otherF);
+				if (
+					cPivot === undefined ||
+					cPivot !== cOtherB ||
+					cPivot !== cOtherF
+				) {
+					continue;
+				}
+				bBond.masked = true;
+				fBond.masked = true;
+				anyMasked = true;
+				involved.add(pivot);
+				involved.add(otherB);
+				involved.add(otherF);
+				break;
+			}
+		}
+	}
+
+	if (!anyMasked) {
+		return null;
+	}
+	return {
+		kind: 'symmetricSwap',
+		mapNums: [...involved].sort((a, b) => a - b),
+	};
 }
 
 /**
@@ -695,16 +882,12 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 				beforeOrder: r[0].order,
 				...(internal ? { internal: true } : {}),
 			});
-			routeEndpoint(mapA);
-			routeEndpoint(mapB);
 		} else if (!r && p) {
 			bondChanges.push({
 				mapA, mapB, kind: 'formed',
 				afterOrder: p[0].order,
 				...(internal ? { internal: true } : {}),
 			});
-			routeEndpoint(mapA);
-			routeEndpoint(mapB);
 		} else if (r && p && !bondOrderEquivalent(r[0], p[0])) {
 			// A 'changed' order between two atoms both present on both sides
 			// is never internal (both endpoints are by definition common).
@@ -712,9 +895,37 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 				mapA, mapB, kind: 'changed',
 				beforeOrder: r[0].order, afterOrder: p[0].order,
 			});
-			routeEndpoint(mapA);
-			routeEndpoint(mapB);
 		}
+	}
+
+	// Symmetric-swap detection: some datasets assign map numbers
+	// independently on each side of the arrow, which can produce paired
+	// broken+formed bond changes around aromatic rings with equivalent
+	// atoms (e.g. pyrazole's two `cH` carbons swap their bonding to the
+	// two ring nitrogens). Those aren't real chemistry — mask them as
+	// `internal` and surface a mapping issue so the caller can warn.
+	const swapIssue = detectSymmetricSwaps(parsed, bondChanges);
+
+	// Route non-external bond-change endpoints into either reacting or
+	// leaving-group. Masked swap artifacts contribute nothing (they were
+	// never real). Genuine leaving-group internal bonds still route their
+	// non-common endpoints to `leavingGroupMapNums` so the whole departing
+	// fragment gets flagged for highlighting.
+	for (const bc of bondChanges) {
+		if (bc.external || bc.masked) {
+			continue;
+		}
+		if (bc.internal) {
+			if (!commonMapNums.has(bc.mapA)) {
+				leavingGroupMapNums.add(bc.mapA);
+			}
+			if (!commonMapNums.has(bc.mapB)) {
+				leavingGroupMapNums.add(bc.mapB);
+			}
+			continue;
+		}
+		routeEndpoint(bc.mapA);
+		routeEndpoint(bc.mapB);
 	}
 
 	// Also flag atoms whose formal charge changed between sides.
@@ -749,6 +960,8 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 		componentIdx: number;
 		bondIdx: number;
 		order: number;
+		/** Atomic number of the *unmapped* neighbor this bond points to. */
+		neighborAtomicNum: number;
 	}
 	const collectExternalBonds = (
 		components: ParsedComponent[]
@@ -759,10 +972,13 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 				const m1 = comp.atoms[bond.beginIdx]?.mapNum ?? 0;
 				const m2 = comp.atoms[bond.endIdx]?.mapNum ?? 0;
 				let mappedNum = 0;
+				let neighborAtomicNum = 0;
 				if (m1 > 0 && m2 === 0) {
 					mappedNum = m1;
+					neighborAtomicNum = comp.atoms[bond.endIdx]?.atomicNum ?? 0;
 				} else if (m2 > 0 && m1 === 0) {
 					mappedNum = m2;
+					neighborAtomicNum = comp.atoms[bond.beginIdx]?.atomicNum ?? 0;
 				}
 				if (mappedNum === 0) {
 					return;
@@ -772,7 +988,7 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 					arr = [];
 					byMap.set(mappedNum, arr);
 				}
-				arr.push({ componentIdx, bondIdx, order: bond.order });
+				arr.push({ componentIdx, bondIdx, order: bond.order, neighborAtomicNum });
 			});
 		});
 		return byMap;
@@ -802,40 +1018,43 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 	for (const mapNum of allMappedWithExternal) {
 		const rBonds = reactantExternal.get(mapNum) ?? [];
 		const pBonds = productExternal.get(mapNum) ?? [];
-		const rOrders = rBonds.map(b => b.order).sort();
-		const pOrders = pBonds.map(b => b.order).sort();
+		// Compare the multiset of (bondOrder, neighborElement) pairs, not just
+		// bond orders: an SN2-style substitution (e.g. C–OTs → C–N) keeps the
+		// same order but swaps the neighbor's element, which is real chemistry.
+		const rKeys = rBonds.map(b => `${b.order}:${b.neighborAtomicNum}`).sort();
+		const pKeys = pBonds.map(b => `${b.order}:${b.neighborAtomicNum}`).sort();
 
-		if (rOrders.length === pOrders.length &&
-			rOrders.every((o, i) => o === pOrders[i])) {
+		if (rKeys.length === pKeys.length &&
+			rKeys.every((k, i) => k === pKeys[i])) {
 			continue; // No external change for this atom.
 		}
 
 		routeEndpoint(mapNum);
 
-		// Multiset diff on bond orders. Whatever remains on the reactant side is
-		// "broken" (bonds lost) and whatever remains on the product side is
-		// "formed" (bonds gained).
-		const rRemaining = [...rOrders];
-		const pRemaining = [...pOrders];
-		// Remove matching orders (multiset intersection).
-		for (const order of [...rRemaining]) {
-			const pIdx = pRemaining.indexOf(order);
+		// Multiset diff on (order, element) keys. Whatever remains on the
+		// reactant side is "broken" (bonds lost) and whatever remains on the
+		// product side is "formed" (bonds gained).
+		const rRemaining = [...rKeys];
+		const pRemaining = [...pKeys];
+		// Remove matching keys (multiset intersection).
+		for (const k of [...rRemaining]) {
+			const pIdx = pRemaining.indexOf(k);
 			if (pIdx !== -1) {
 				pRemaining.splice(pIdx, 1);
-				rRemaining.splice(rRemaining.indexOf(order), 1);
+				rRemaining.splice(rRemaining.indexOf(k), 1);
 			}
 		}
-		// Record a BondChange entry per unmatched bond order.
-		for (const order of rRemaining) {
+		// Record a BondChange entry per unmatched bond.
+		for (const k of rRemaining) {
 			bondChanges.push({
 				mapA: mapNum, mapB: 0, kind: 'broken',
-				beforeOrder: order, external: true,
+				beforeOrder: parseInt(k.split(':')[0], 10), external: true,
 			});
 		}
-		for (const order of pRemaining) {
+		for (const k of pRemaining) {
 			bondChanges.push({
 				mapA: mapNum, mapB: 0, kind: 'formed',
-				afterOrder: order, external: true,
+				afterOrder: parseInt(k.split(':')[0], 10), external: true,
 			});
 		}
 
@@ -862,7 +1081,7 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 	// Per-side highlight arrays.
 	const changesByKey = new Map<string, BondChange>();
 	for (const bc of bondChanges) {
-		if (bc.external) {
+		if (bc.external || bc.masked) {
 			continue;
 		}
 		changesByKey.set(`${bc.mapA},${bc.mapB}`, bc);
@@ -940,6 +1159,8 @@ export function computeReactionCenter(parsed: ParsedReaction): ReactionCenter {
 		bondChanges,
 		reactantHighlights: buildSide(parsed.reactants, 'reactant'),
 		productHighlights: buildSide(parsed.products, 'product'),
-		mappingIssues: validateMapping(parsed),
+		mappingIssues: swapIssue
+			? [...validateMapping(parsed), swapIssue]
+			: validateMapping(parsed),
 	};
 }

@@ -79,7 +79,7 @@ export interface MapResult {
 
 /**
  * Compute atom-atom mapping for an unmapped reaction SMILES using Indigo's
- * MCS-based automap. Always returns a MapResult — never throws.
+ * `automap`. Always returns a MapResult — never throws.
  *
  * `mode` controls what happens to any existing map numbers in the input:
  *   - `'discard'` (default): drop any existing maps, compute fresh
@@ -181,7 +181,7 @@ export function permutations<T>(arr: T[], cap: number): T[][] {
  * function (typically "number of bond changes — smaller is better"), and
  * return the minimum-scoring candidate.
  *
- * This works around a specific Indigo limitation: its MCS-based mapper is
+ * This works around a specific Indigo limitation: its automap is
  * sensitive to the order of disjoint components. When a reaction contains
  * two structurally-similar fragments (e.g. two phenyl rings in a Suzuki
  * coupling), Indigo may swap their identities depending on which comes

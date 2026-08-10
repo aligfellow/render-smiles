@@ -84,7 +84,7 @@
       }
     ],
     "configuration": {
-      "title": "SMILES Renderer",
+      "title": "MolView - SMILES & SELFIES Preview",
       "properties": {
         "smilesRenderer.retroTemplateRadius": {
           "type": "number",

@@ -12,6 +12,7 @@ const {
 	isReactionMapped,
 	computeReactionCenter,
 	validateMapping,
+	hasHardMappingIssues,
 	COLOR_BROKEN,
 	COLOR_FORMED,
 	COLOR_CHANGED,
@@ -720,6 +721,171 @@ section('validateMapping — consistent mapping is clean');
 		}],
 	};
 	eq(validateMapping(parsed), [], 'no issues on well-formed mapping');
+}
+
+// ─── computeReactionCenter — symmetric ring-atom swap is masked ─────────
+// Two equivalent aromatic CH atoms (c1, c2) swap their bonding to two
+// equivalent aromatic N atoms (n3, n4) across the arrow. This mimics the
+// pyrazole-N-alkylation mismap where the analyzer used to flag all four
+// ring atoms as reacting; the swap detector should mask those artifacts
+// and record a `symmetricSwap` mapping issue instead.
+section('computeReactionCenter — symmetric ring swap masked');
+{
+	const arH = (idx, mapNum, atomicNum) => ({
+		idx, mapNum, atomicNum, charge: 0, numHs: atomicNum === 6 ? 1 : 0, aromatic: true,
+	});
+	const parsed = {
+		reactants: [{
+			smiles: 'r',
+			atoms: [arH(0, 1, 6), arH(1, 2, 6), arH(2, 3, 7), arH(3, 4, 7)],
+			bonds: [
+				{ beginIdx: 0, endIdx: 2, order: 1, isAromatic: true }, // c1-n3
+				{ beginIdx: 1, endIdx: 3, order: 1, isAromatic: true }, // c2-n4
+			],
+		}],
+		agents: [],
+		products: [{
+			smiles: 'p',
+			atoms: [arH(0, 1, 6), arH(1, 2, 6), arH(2, 3, 7), arH(3, 4, 7)],
+			bonds: [
+				{ beginIdx: 0, endIdx: 3, order: 1, isAromatic: true }, // c1-n4
+				{ beginIdx: 1, endIdx: 2, order: 1, isAromatic: true }, // c2-n3
+			],
+		}],
+	};
+	const rc = computeReactionCenter(parsed);
+	const meaningful = rc.bondChanges.filter(bc => !bc.internal && !bc.masked);
+	eq(meaningful.length, 0, 'no chemically meaningful bond changes after swap masking');
+	eq([...rc.reactingAtomMapNums].sort((a, b) => a - b), [], 'reactingAtomMapNums empty');
+	eq([...rc.leavingGroupMapNums].sort((a, b) => a - b), [], 'leavingGroupMapNums empty');
+	assert(rc.mappingIssues.length === 1, 'exactly one mapping issue');
+	assert(rc.mappingIssues[0].kind === 'symmetricSwap', 'issue kind = symmetricSwap');
+	eq(rc.mappingIssues[0].mapNums.sort((a, b) => a - b), [1, 2, 3, 4],
+		'all four ring atoms flagged in swap');
+}
+
+// ─── computeReactionCenter — cross-fragment swap is NOT masked ──────────
+// Two look-alike aromatic carbons on *different* reactant molecules get
+// their bonds to a shared pivot swapped — the Suzuki-coupling mismap where
+// Indigo confuses two equivalent phenyl rings. Unlike an intra-ring
+// symmetry ambiguity, this is a genuine (wrong) mapping and must NOT be
+// silently masked: the same-component guard keeps both bond changes real
+// so best-of-N scoring can reject the bad mapping.
+section('computeReactionCenter — cross-fragment swap not masked');
+{
+	const ar = (idx, mapNum, numHs) => ({
+		idx, mapNum, atomicNum: 6, charge: 0, numHs, aromatic: true,
+	});
+	const parsed = {
+		// Component A holds pivot c1 and c2; component B holds the look-alike
+		// c3 on a separate molecule. Product rewires c1: loses c2, gains c3.
+		reactants: [
+			{
+				smiles: 'A',
+				atoms: [ar(0, 1, 0), ar(1, 2, 1)],
+				bonds: [{ beginIdx: 0, endIdx: 1, order: 1, isAromatic: true }], // c1-c2
+			},
+			{
+				smiles: 'B',
+				atoms: [ar(0, 3, 1)],
+				bonds: [],
+			},
+		],
+		agents: [],
+		products: [{
+			smiles: 'p',
+			atoms: [ar(0, 1, 0), ar(1, 2, 1), ar(2, 3, 1)],
+			bonds: [{ beginIdx: 0, endIdx: 2, order: 1, isAromatic: true }], // c1-c3
+		}],
+	};
+	const rc = computeReactionCenter(parsed);
+	const masked = rc.bondChanges.filter(bc => bc.masked);
+	eq(masked.length, 0, 'no bonds masked across fragments');
+	eq(rc.mappingIssues.length, 0, 'no symmetricSwap issue reported');
+	const meaningful = rc.bondChanges.filter(bc => !bc.internal && !bc.masked);
+	eq(meaningful.length, 2, 'both broken + formed bonds remain meaningful');
+}
+
+// ─── computeReactionCenter — external substitution: same order, new element ─
+// SN2-style displacement (e.g. C–OTs → C–N): the reacting carbon keeps one
+// external single bond on both sides, but the neighbor's *element* changes
+// from O to N. Comparing only bond orders would miss this; the element-aware
+// diff must report a broken (to O) + formed (to N) pair.
+section('computeReactionCenter — external substitution flips neighbor element');
+{
+	const parsed = {
+		reactants: [{
+			smiles: '[C:1]O',
+			atoms: [
+				{ idx: 0, mapNum: 1, atomicNum: 6, charge: 0 },
+				{ idx: 1, mapNum: 0, atomicNum: 8, charge: 0 },
+			],
+			bonds: [{ beginIdx: 0, endIdx: 1, order: 1, isAromatic: false }],
+		}],
+		agents: [],
+		products: [{
+			smiles: '[C:1]N',
+			atoms: [
+				{ idx: 0, mapNum: 1, atomicNum: 6, charge: 0 },
+				{ idx: 1, mapNum: 0, atomicNum: 7, charge: 0 },
+			],
+			bonds: [{ beginIdx: 0, endIdx: 1, order: 1, isAromatic: false }],
+		}],
+	};
+
+	const rc = computeReactionCenter(parsed);
+	assert(rc.reactingAtomMapNums.has(1), 'carbon 1 flagged as reacting');
+	const broken = rc.bondChanges.filter(bc => bc.external && bc.kind === 'broken');
+	const formed = rc.bondChanges.filter(bc => bc.external && bc.kind === 'formed');
+	eq(broken.length, 1, 'one external broken bond (C–O lost)');
+	eq(formed.length, 1, 'one external formed bond (C–N gained)');
+}
+
+// ─── validateMapping — duplicate map number on one side is a hard issue ─
+// A degenerate automap that assigns the same map number to two atoms on the
+// same side breaks the bijection. Detect it and treat it as hard so template
+// extraction is skipped and the user is warned.
+section('validateMapping — duplicate map number flagged as hard');
+{
+	const parsed = {
+		reactants: [{
+			smiles: '[O:1]=[C:2][C:3]=O',
+			atoms: [
+				{ idx: 0, mapNum: 1, atomicNum: 8, charge: 0 },
+				{ idx: 1, mapNum: 2, atomicNum: 6, charge: 0 },
+				{ idx: 2, mapNum: 3, atomicNum: 6, charge: 0 },
+				{ idx: 3, mapNum: 0, atomicNum: 8, charge: 0 },
+			],
+			bonds: [
+				{ beginIdx: 0, endIdx: 1, order: 2, isAromatic: false },
+				{ beginIdx: 1, endIdx: 2, order: 1, isAromatic: false },
+				{ beginIdx: 2, endIdx: 3, order: 2, isAromatic: false },
+			],
+		}],
+		agents: [],
+		// Product reuses map number 1 for two different oxygens (degenerate).
+		products: [{
+			smiles: '[O:1][C:2][C:3]=[O:1]',
+			atoms: [
+				{ idx: 0, mapNum: 1, atomicNum: 8, charge: 0 },
+				{ idx: 1, mapNum: 2, atomicNum: 6, charge: 0 },
+				{ idx: 2, mapNum: 3, atomicNum: 6, charge: 0 },
+				{ idx: 3, mapNum: 1, atomicNum: 8, charge: 0 },
+			],
+			bonds: [
+				{ beginIdx: 0, endIdx: 1, order: 1, isAromatic: false },
+				{ beginIdx: 1, endIdx: 2, order: 1, isAromatic: false },
+				{ beginIdx: 2, endIdx: 3, order: 2, isAromatic: false },
+			],
+		}],
+	};
+
+	const issues = validateMapping(parsed);
+	const dup = issues.filter(i => i.kind === 'duplicateMapNum');
+	eq(dup.length, 1, 'one duplicateMapNum issue');
+	eq(dup[0].mapNum, 1, 'duplicate is map number 1');
+	eq(dup[0].side, 'product', 'duplicate is on product side');
+	assert(hasHardMappingIssues(issues), 'duplicate map number is a hard issue');
 }
 
 // ─── Summary ─────────────────────────────────────────────────────────────

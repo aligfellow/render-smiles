@@ -6,6 +6,7 @@ import {
 	ParsedComponent,
 	ReactionCenter,
 	ComponentHighlight,
+	RgbColor,
 } from './reactionAnalyzer';
 import { buildTemplateHighlights, mergeComponentHighlights } from './templateExtractor';
 import { expandReactingAtoms, ExpandedReactingSet } from './specialGroups';
@@ -325,8 +326,7 @@ export class MoleculeRenderer {
 					}
 					drawOpts.atoms = Array.from(allAtoms);
 					drawOpts.bonds = Array.from(allBonds);
-					// Coral-red highlight, visible on white SVG background
-					drawOpts.highlightColour = [0.9, 0.3, 0.2];
+					drawOpts.highlightColour = MoleculeRenderer.SMARTS_HL_COLOR;
 				}
 			} catch (_) {
 				// get_substruct_matches not available or parse error — try singular form
@@ -337,7 +337,7 @@ export class MoleculeRenderer {
 						hasMatch = true;
 						drawOpts.atoms = match.atoms;
 						drawOpts.bonds = match.bonds || [];
-						drawOpts.highlightColour = [0.9, 0.3, 0.2];
+						drawOpts.highlightColour = MoleculeRenderer.SMARTS_HL_COLOR;
 					}
 				} catch (_2) { /* no match info */ }
 			}
@@ -350,6 +350,150 @@ export class MoleculeRenderer {
 		} catch (error) {
 			return { svg: null, hasMatch: false };
 		}
+	}
+
+	/**
+	 * Runs a SMARTS query against each side of a reaction SMILES and returns
+	 * per-side match flags. A reaction "matches" the SMARTS if any fragment on
+	 * that side does. Atom-map numbers on the reaction do not interfere with
+	 * matching — they're just labels on the mol.
+	 *
+	 * @param reactionSmiles Reaction SMILES of the form `A>B>C` or `A>>C`.
+	 * @param smarts         SMARTS query to test.
+	 */
+	public async matchSmartsAgainstReaction(
+		reactionSmiles: string,
+		smarts: string,
+	): Promise<{
+		reactantMatch: boolean;
+		agentMatch: boolean;
+		productMatch: boolean;
+		hasMatch: boolean;
+		smartsValid: boolean;
+	}> {
+		const empty = {
+			reactantMatch: false,
+			agentMatch: false,
+			productMatch: false,
+			hasMatch: false,
+			smartsValid: false,
+		};
+		if (!this.initialized) { await this.init(); }
+		if (!RDKit) { return empty; }
+
+		const parts = reactionSmiles.split('>');
+		if (parts.length !== 3) { return empty; }
+		const [rSide, aSide, pSide] = parts;
+
+		let query: any = null;
+		try {
+			query = RDKit.get_qmol(smarts);
+		} catch (_) { /* invalid SMARTS */ }
+		if (!query || !query.is_valid()) {
+			query?.delete();
+			return empty;
+		}
+
+		const matchesAnyFragment = (side: string): boolean => {
+			if (!side) { return false; }
+			for (const frag of side.split('.')) {
+				if (!frag) { continue; }
+				let mol: any = null;
+				try {
+					mol = RDKit.get_mol(frag);
+					if (!mol || !mol.is_valid()) { continue; }
+					const matchStr = mol.get_substruct_match(query);
+					const match = matchStr ? JSON.parse(matchStr) : null;
+					if (match && Array.isArray(match.atoms) && match.atoms.length > 0) {
+						return true;
+					}
+				} catch (_) { /* skip bad fragment */ } finally {
+					mol?.delete();
+				}
+			}
+			return false;
+		};
+
+		const reactantMatch = matchesAnyFragment(rSide);
+		const agentMatch = matchesAnyFragment(aSide);
+		const productMatch = matchesAnyFragment(pSide);
+		query.delete();
+		return {
+			reactantMatch,
+			agentMatch,
+			productMatch,
+			hasMatch: reactantMatch || agentMatch || productMatch,
+			smartsValid: true,
+		};
+	}
+
+	/** Soft lavender halo shared by the molecule and reaction SMARTS overlays. */
+	private static readonly SMARTS_HL_COLOR: [number, number, number] = [0.72, 0.58, 0.92];
+
+	/**
+	 * Per-component SMARTS highlights for one side of a reaction. Returns an
+	 * empty highlight for components that don't match or fail to parse, so
+	 * indices in the returned array line up with the input array.
+	 */
+	private buildSmartsHighlights(
+		components: ParsedComponent[],
+		smarts: string,
+	): ComponentHighlight[] {
+		const out: ComponentHighlight[] = components.map(() => ({
+			atomIdxs: [], bondIdxs: [], atomColorMap: {}, bondColorMap: {},
+		}));
+		if (!RDKit) { return out; }
+		let query: any = null;
+		try {
+			query = RDKit.get_qmol(smarts);
+		} catch (_) { /* invalid */ }
+		if (!query || !query.is_valid()) {
+			query?.delete();
+			return out;
+		}
+		const color = MoleculeRenderer.SMARTS_HL_COLOR;
+		for (let i = 0; i < components.length; i++) {
+			const comp = components[i];
+			if (comp.unparseable) { continue; }
+			const smilesForMatch = comp.smiles.replace(/:\d+\]/g, ']');
+			let mol: any = null;
+			try {
+				mol = RDKit.get_mol(smilesForMatch);
+				if (!mol || !mol.is_valid()) { continue; }
+				const atomSet = new Set<number>();
+				const bondSet = new Set<number>();
+				let matches: Array<{ atoms?: number[]; bonds?: number[] }> = [];
+				try {
+					matches = JSON.parse(mol.get_substruct_matches(query));
+				} catch (_) {
+					try {
+						const one = JSON.parse(mol.get_substruct_match(query));
+						if (one && Array.isArray(one.atoms) && one.atoms.length > 0) {
+							matches = [one];
+						}
+					} catch (_2) { /* no match */ }
+				}
+				for (const m of matches) {
+					(m.atoms || []).forEach(a => atomSet.add(a));
+					(m.bonds || []).forEach(b => bondSet.add(b));
+				}
+				if (atomSet.size === 0 && bondSet.size === 0) { continue; }
+				const atomColorMap: Record<number, RgbColor> = {};
+				const bondColorMap: Record<number, RgbColor> = {};
+				atomSet.forEach(a => { atomColorMap[a] = color; });
+				bondSet.forEach(b => { bondColorMap[b] = color; });
+				out[i] = {
+					atomIdxs: [...atomSet].sort((a, b) => a - b),
+					bondIdxs: [...bondSet].sort((a, b) => a - b),
+					atomColorMap,
+					bondColorMap,
+				};
+			} catch (_) { /* skip */ } finally {
+				mol?.delete();
+			}
+		}
+		query.delete();
+		return out;
 	}
 
 	// ─── Mapped reaction rendering (reaction center highlighting) ────────
@@ -379,6 +523,7 @@ export class MoleculeRenderer {
 		options: {
 			showHighlights?: boolean;
 			templateHighlight?: import('./templateExtractor').RetroTemplate | null;
+			smartsHighlight?: string | null;
 		} = {}
 	): Promise<{
 		svg: string | null;
@@ -388,6 +533,7 @@ export class MoleculeRenderer {
 	}> {
 		const showHighlights = options.showHighlights ?? true;
 		const templateHighlight = options.templateHighlight ?? null;
+		const smartsHighlight = options.smartsHighlight ?? null;
 
 		if (!this.initialized) {
 			await this.init();
@@ -397,6 +543,15 @@ export class MoleculeRenderer {
 		}
 
 		if (!isReactionMapped(reactionSmiles)) {
+			// Even for unmapped reactions we can still parse and lay them out
+			// via the composed path — so SMARTS highlighting still works.
+			const parsedUnmapped = parseMappedReaction(reactionSmiles, RDKit);
+			if (!('error' in parsedUnmapped)) {
+				try {
+					const svg = this.composeReactionSvg(parsedUnmapped, null, false, null, smartsHighlight);
+					return { svg, analysis: null, parsed: null, isMapped: false };
+				} catch { /* fall through */ }
+			}
 			const svg = this.renderReaction(reactionSmiles);
 			return { svg, analysis: null, parsed: null, isMapped: false };
 		}
@@ -409,7 +564,7 @@ export class MoleculeRenderer {
 
 		try {
 			const analysis = computeReactionCenter(parsed);
-			const svg = this.composeReactionSvg(parsed, analysis, showHighlights, templateHighlight);
+			const svg = this.composeReactionSvg(parsed, analysis, showHighlights, templateHighlight, smartsHighlight);
 			return { svg, analysis, parsed, isMapped: true };
 		} catch (error) {
 			// Composition failed — fall back to plain reaction rendering rather
@@ -429,7 +584,8 @@ export class MoleculeRenderer {
 		parsed: ParsedReaction,
 		analysis: ReactionCenter | null,
 		showHighlights: boolean = true,
-		templateHighlight: import('./templateExtractor').RetroTemplate | null = null
+		templateHighlight: import('./templateExtractor').RetroTemplate | null = null,
+		smartsHighlight: string | null = null,
 	): string {
 		const COMP_W = 220;
 		const COMP_H = 180;
@@ -451,11 +607,21 @@ export class MoleculeRenderer {
 			templateProductHl = th.productHighlights;
 		}
 
-		const reactantHl = (templateReactantHl || centerReactantHl)
-			? mergeComponentHighlights([templateReactantHl, centerReactantHl])
+		// Optional SMARTS overlay (purple) — layered *between* the template
+		// and the reaction center, so a match that coincides with a
+		// reacting bond still renders in the reaction-center colour.
+		let smartsReactantHl: ComponentHighlight[] | undefined;
+		let smartsProductHl: ComponentHighlight[] | undefined;
+		if (smartsHighlight) {
+			smartsReactantHl = this.buildSmartsHighlights(parsed.reactants, smartsHighlight);
+			smartsProductHl = this.buildSmartsHighlights(parsed.products, smartsHighlight);
+		}
+
+		const reactantHl = (templateReactantHl || smartsReactantHl || centerReactantHl)
+			? mergeComponentHighlights([templateReactantHl, smartsReactantHl, centerReactantHl])
 			: undefined;
-		const productHl = (templateProductHl || centerProductHl)
-			? mergeComponentHighlights([templateProductHl, centerProductHl])
+		const productHl = (templateProductHl || smartsProductHl || centerProductHl)
+			? mergeComponentHighlights([templateProductHl, smartsProductHl, centerProductHl])
 			: undefined;
 
 		const renderSide = (
