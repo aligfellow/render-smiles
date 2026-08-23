@@ -15,7 +15,7 @@ Powered by **RDKit.js** for visualization, **@milicazm/selfies-js** for SELFIES 
 - **Reaction support**: Displays complete reaction schemes with reactants, reagents, and products
 - **Mapped-reaction analysis**: For atom-mapped reactions, highlights broken (🔴), formed (🟢), and order-changed (🟠) bonds and reports a summary
 - **Automatic atom mapping**: Unmapped reactions are mapped on the fly using the Indigo toolkit
-- **Retrosynthesis templates**: Extract SMARTS retro-templates from mapped reactions in a compact `simple` style or a library-compatible `rdchiral` style (ASKCOS / AiZynthFinder)
+- **Retrosynthesis templates**: Extract SMARTS retro-templates from mapped reactions in the library-compatible `rdchiral` style (ASKCOS / AiZynthFinder) or a compact `simple` style
 - **SMARTS filter for reactions**: Substructure filters apply per-side (reactant / agent / product), highlight matched atoms directly in the reaction SVG with a purple halo, and show a badge indicating where the pattern hits
 - **Simple SMARTS support**: Visualize SMARTS pattern for reaction; due to rdkit.js limitations may not be able to display complex SMARTS
 - **Professional quality**: Publication-ready chemical structures with standardized scaling
@@ -220,7 +220,7 @@ CC(=O)O.CCO>OS(=O)(=O)O>CC(=O)OCC.O                       // Esterification
 
 - **Atom-mapped reaction analysis** with reaction-center highlighting (broken / formed / changed bonds)
 - **Automatic atom mapping** for unmapped reactions via Indigo (best-of-N over reactant orderings)
-- **Retrosynthesis template extraction** (`simple` and `rdchiral` styles) with configurable radius
+- **Retrosynthesis template extraction** (`rdchiral` style by default, `simple` also available) with configurable radius and optional canonical renumbering (default on)
 - **SMARTS substructure filter** for molecules and reactions, with per-side matching and purple-halo highlighting
 - Correct handling of leaving groups (e.g. Boc removal reports 1 broken bond, not 7)
 - Detection and masking of symmetric-atom mapping ambiguities (e.g. equivalent ring atoms swapped between sides), with an "ambiguous atom mapping" note

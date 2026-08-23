@@ -2,7 +2,7 @@
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
 
-## [0.1.0] - 2026-08-08
+## [0.1.0] - 2026-08-15
 
 ### Added
 - **Atom-Mapped Reaction Analysis**: Detect and visualize reaction centers in mapped reaction SMILES
@@ -27,6 +27,7 @@ All notable changes to the "smiles-renderer" extension will be documented in thi
   - `smilesRenderer.retroTemplateRadius` (number, 0–3, default 1)
   - `smilesRenderer.templateStyle` (`simple` | `rdchiral`, default `rdchiral`)
   - `smilesRenderer.canonicalizeTemplate` (boolean, default true)
+- **Friendlier mapping-failure message** when Indigo cannot auto-map a reaction (e.g. certain boronate esters), with a hint to supply a pre-mapped SMILES.
 
 ### Technical
 - Added dependency: `indigo-ketcher` v1.45.1 for automatic atom-atom mapping (Indigo `automap`)
