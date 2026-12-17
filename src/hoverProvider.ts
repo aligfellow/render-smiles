@@ -1,14 +1,19 @@
 import * as vscode from 'vscode';
 import { MoleculeRenderer } from './moleculeRenderer';
+import { SmartsState } from './smartsState';
 import { isSelfies, selfiestoSmiles } from './selfiesConverter';
+import { extractRetroTemplate, canonicalizeMapNums } from './templateExtractor';
+import { hasHardMappingIssues } from './reactionAnalyzer';
 
 export class SmilesHoverProvider implements vscode.HoverProvider {
 	private moleculeRenderer: MoleculeRenderer;
+	private smartsState: SmartsState | undefined;
 	private lastHoverTime: number = 0;
 	private readonly DEBOUNCE_MS = 150;
 
-	constructor(moleculeRenderer?: MoleculeRenderer) {
+	constructor(moleculeRenderer?: MoleculeRenderer, smartsState?: SmartsState) {
 		this.moleculeRenderer = moleculeRenderer || new MoleculeRenderer();
+		this.smartsState = smartsState;
 	}
 
 	public async provideHover(
@@ -79,7 +84,38 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 		this.lastHoverTime = now;
 
 		try {
-			const svgData = await this.moleculeRenderer.renderSmiles(word);
+			const activeSmarts = this.smartsState?.pattern ?? null;
+			const isReaction = word.includes('>');
+			let svgData: string | null;
+			let hasMatch: boolean | undefined;
+			let reactionSmartsSides: { reactant: boolean; agent: boolean; product: boolean } | null = null;
+			let reactionAnalysis: import('./reactionAnalyzer').ReactionCenter | null = null;
+			let reactionParsed: import('./reactionAnalyzer').ParsedReaction | null = null;
+			let reactionMapped = false;
+
+			if (isReaction) {
+				const result = await this.moleculeRenderer.renderMappedReaction(word, {
+					smartsHighlight: activeSmarts,
+				});
+				svgData = result.svg;
+				reactionAnalysis = result.analysis;
+				reactionParsed = result.parsed;
+				reactionMapped = result.isMapped;
+				if (activeSmarts) {
+					const m = await this.moleculeRenderer.matchSmartsAgainstReaction(word, activeSmarts);
+					if (m.smartsValid) {
+						reactionSmartsSides = { reactant: m.reactantMatch, agent: m.agentMatch, product: m.productMatch };
+						hasMatch = m.hasMatch;
+					}
+				}
+			} else if (activeSmarts) {
+				const result = await this.moleculeRenderer.renderSmilesWithHighlight(word, activeSmarts);
+				svgData = result.svg;
+				hasMatch = result.hasMatch;
+			} else {
+				svgData = await this.moleculeRenderer.renderSmiles(word);
+			}
+
 			if (!svgData) {
 				return null;
 			}
@@ -97,7 +133,143 @@ export class SmilesHoverProvider implements vscode.HoverProvider {
 			} else {
 				markdown.appendMarkdown(`**SMILES**: \`${word}\`\n\n`);
 			}
-			markdown.appendMarkdown(`![Molecular Structure](data:image/svg+xml;base64,${base64Svg})`);;
+			if (activeSmarts !== null && !isReaction && hasMatch !== undefined) {
+				const matchLabel = hasMatch ? '✓ Match' : '✗ No match';
+				markdown.appendMarkdown(`**SMARTS** \`${activeSmarts}\`: ${matchLabel}\n\n`);
+			}
+			if (activeSmarts !== null && isReaction && reactionSmartsSides) {
+				const hits: string[] = [];
+				if (reactionSmartsSides.reactant) { hits.push('reactant'); }
+				if (reactionSmartsSides.agent) { hits.push('agent'); }
+				if (reactionSmartsSides.product) { hits.push('product'); }
+				const matchLabel = hits.length > 0 ? `✓ ${hits.join(' + ')}` : '✗ No match';
+				markdown.appendMarkdown(`**SMARTS** \`${activeSmarts}\`: ${matchLabel}\n\n`);
+			}
+			if (isReaction) {
+				if (reactionMapped && reactionAnalysis) {
+					const counts = { broken: 0, formed: 0, changed: 0 };
+					for (const bc of reactionAnalysis.bondChanges) {
+						// Skip bookkeeping bonds entirely within a departing/arriving
+						// leaving group — chemists count the anchor bond, not the
+						// internal skeleton of the fragment (e.g., Boc's 6 internal
+						// bonds are not what a synthesist means by "broken").
+							if (bc.internal || bc.masked) { continue; }
+						counts[bc.kind]++;
+					}
+					const parts: string[] = [];
+					if (counts.broken > 0) {
+						parts.push(`🔴 ${counts.broken} broken`);
+					}
+					if (counts.formed > 0) {
+						parts.push(`🟢 ${counts.formed} formed`);
+					}
+					if (counts.changed > 0) {
+						parts.push(`🟠 ${counts.changed} changed`);
+					}
+					const summary = parts.length > 0 ? parts.join(' · ') : 'no bond changes detected';
+					markdown.appendMarkdown(`**Reaction center**: ${summary}\n\n`);
+
+					if (reactionAnalysis.mappingIssues.length > 0) {
+						const mismatches = reactionAnalysis.mappingIssues.filter(
+							(i): i is import('./reactionAnalyzer').ElementMismatchIssue =>
+								i.kind === 'elementMismatch'
+						);
+						const duplicates = reactionAnalysis.mappingIssues.filter(
+							(i): i is import('./reactionAnalyzer').DuplicateMapNumIssue =>
+								i.kind === 'duplicateMapNum'
+						);
+						const soft = reactionAnalysis.mappingIssues.filter(
+							(i): i is import('./reactionAnalyzer').SymmetricSwapIssue =>
+								i.kind === 'symmetricSwap'
+						);
+						if (mismatches.length > 0) {
+							const details = mismatches
+								.map(i => `\`:${i.mapNum}\` = ${i.reactantSymbol}→${i.productSymbol}`)
+								.join(', ');
+							markdown.appendMarkdown(
+								`⚠️ **Invalid atom mapping**: ${details}. ` +
+								`The same map number labels different elements on the two sides, ` +
+								`so the reaction center above is likely wrong.\n\n`
+							);
+						}
+						if (duplicates.length > 0) {
+							const details = [...new Set(duplicates.map(i => i.mapNum))]
+								.sort((a, b) => a - b)
+								.map(n => `\`:${n}\``)
+								.join(', ');
+							markdown.appendMarkdown(
+								`⚠️ **Invalid atom mapping**: map number(s) ${details} label ` +
+								`more than one atom on the same side. The mapping isn't a valid ` +
+								`one-to-one correspondence, so the reaction center above is unreliable.\n\n`
+							);
+						}
+						if (soft.length > 0) {
+							const mapNums = [...new Set(soft.flatMap(i => i.mapNums))]
+								.sort((a, b) => a - b)
+								.map(n => `\`:${n}\``)
+								.join(', ');
+							markdown.appendMarkdown(
+								`ℹ️ **Ambiguous atom mapping**: symmetric ring atoms ${mapNums} ` +
+								`appear to have swapped map numbers between sides. The reaction ` +
+								`center has been adjusted; re-mapping may give a cleaner template.\n\n`
+							);
+						}
+					}
+
+					// Retro-template extraction (only meaningful when a reaction
+					// center was actually detected). The radius is user-configurable.
+					if (
+						reactionParsed &&
+						(reactionAnalysis.reactingAtomMapNums.size > 0 ||
+							reactionAnalysis.leavingGroupMapNums.size > 0) &&
+						!hasHardMappingIssues(reactionAnalysis.mappingIssues)
+					) {
+						const config = vscode.workspace.getConfiguration('smilesRenderer');
+						const radius = config.get<number>('retroTemplateRadius', 1);
+						const canonicalize = config.get<boolean>('canonicalizeTemplate', true);
+						const style = config.get<'simple' | 'rdchiral'>('templateStyle', 'rdchiral');
+						const analysis = reactionAnalysis;
+						let promotedMapNums: Set<number> | undefined;
+						let extraReactantSeedIdxs: Set<number>[] | undefined;
+						let extraProductSeedIdxs: Set<number>[] | undefined;
+						if (style === 'rdchiral') {
+							const expanded = await this.moleculeRenderer.expandReactingAtomsForTemplate(
+								reactionParsed,
+								analysis.reactingAtomMapNums,
+							);
+							promotedMapNums = new Set<number>(expanded.mapNums);
+							for (const m of analysis.leavingGroupMapNums) {
+								promotedMapNums.add(m);
+							}
+							extraReactantSeedIdxs = expanded.reactantSeedIdxs;
+							extraProductSeedIdxs = expanded.productSeedIdxs;
+						} else if (analysis.leavingGroupMapNums.size > 0) {
+							promotedMapNums = new Set<number>(analysis.reactingAtomMapNums);
+							for (const m of analysis.leavingGroupMapNums) {
+								promotedMapNums.add(m);
+							}
+						}
+						const tmpl = extractRetroTemplate(reactionParsed, analysis, {
+							radius,
+							style,
+							promotedMapNums,
+							extraReactantSeedIdxs,
+							extraProductSeedIdxs,
+						});
+						if (tmpl) {
+							const smarts = canonicalize ? canonicalizeMapNums(tmpl.retroSmarts) : tmpl.retroSmarts;
+							markdown.appendMarkdown(
+								`**Retro-template** (r=${tmpl.radius}): \`${smarts}\`\n\n`
+							);
+						}
+					}
+				} else {
+					markdown.appendMarkdown(
+						`_Atom mapping required for reaction-center analysis (e.g. \`[C:1]=[O:2]>>[C:1][OH:2]\`)_\n\n`
+					);
+				}
+			}
+			markdown.appendMarkdown(`![Molecular Structure](data:image/svg+xml;base64,${base64Svg})`);
 
 			return new vscode.Hover(markdown, wordRange);
 		} catch (error) {

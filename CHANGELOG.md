@@ -2,6 +2,40 @@
 
 All notable changes to the "smiles-renderer" extension will be documented in this file.
 
+## [0.1.0] - 2026-08-15
+
+### Added
+- **Atom-Mapped Reaction Analysis**: Detect and visualize reaction centers in mapped reaction SMILES
+  - Colored highlights in reactant and product panels: 🔴 broken bonds (red), 🟢 formed bonds (green), 🟠 order-changed bonds (orange)
+  - Chemically meaningful bond-change summary in hover (e.g., "🔴 1 broken · 🟢 2 formed") that ignores bookkeeping bonds inside intact leaving/arriving groups, so Boc-style deprotections report a single anchor bond rather than an inflated count
+  - Mapping-consistency validation with clear messages when atom-map numbers link atoms of different elements, or when a degenerate mapping reuses one map number for multiple atoms on the same side
+  - Element-aware detection of substitutions where a mapped atom swaps an unmapped neighbor of the same bond order but different element (e.g. tosylate displacement C–OTs → C–N)
+  - Symmetric-atom mapping-ambiguity detection: when equivalent ring atoms have their map numbers swapped between sides (a common artifact of auto-mapping), the analyzer masks the phantom bond changes and surfaces an "ambiguous atom mapping" note instead of reporting a bogus reaction center
+  - Automatic atom-map assignment for unmapped reactions via the Indigo toolkit (best-of-N over reactant orderings)
+- **Retrosynthesis Template Extraction**: Generate SMARTS retro-templates directly from mapped reactions
+  - Two output styles: `simple` (readable, element + map number) and `rdchiral` (RDChiral/ASKCOS/AiZynthFinder-compatible atom-environment constraints)
+  - Configurable radius (0–3 bonds) around each reaction center; radius expansion anchors only on truly-reacting atoms (RDChiral-compatible), so promoted / special-group atoms don't over-grow the template
+  - Automatic promotion of special reactive groups (carbonyls, sulfonyls, phosphoryls, halogens, …) so cleaved anchors and leaving fragments are captured intact
+  - Optional canonical renumbering of template map numbers for library building and matching
+- **SMARTS Filter Support for Reactions**: The SMARTS substructure filter now applies to reactions in addition to molecules
+  - Per-side match on reactant / agent / product fragments
+  - Matched atoms and bonds are drawn with a **purple halo** directly in the reaction SVG (works on both mapped and unmapped reactions)
+  - Hover and viewer badges show which side(s) match (e.g. `✓ reactant + product`)
+  - Match/no-match card styling applies uniformly across molecules and reactions
+- **Structure Viewer — Reaction Cards**: Reaction summary, per-side highlighted structures, and an inline retro-template preview with a toggleable template-only highlight. Reaction cards span the full panel width so long reaction schemes aren't squeezed into narrow grid columns.
+- **New Settings**:
+  - `smilesRenderer.retroTemplateRadius` (number, 0–3, default 1)
+  - `smilesRenderer.templateStyle` (`simple` | `rdchiral`, default `rdchiral`)
+  - `smilesRenderer.canonicalizeTemplate` (boolean, default true)
+- **Friendlier mapping-failure message** when Indigo cannot auto-map a reaction (e.g. certain boronate esters), with a hint to supply a pre-mapped SMILES.
+
+### Technical
+- Added dependency: `indigo-ketcher` v1.45.1 for automatic atom-atom mapping (Indigo `automap`)
+- New modules: `reactionAnalyzer`, `templateExtractor`, `indigoService`, `specialGroups`, `smartsState`
+- `ReactionCenter` exposes `reactingAtomMapNums` (chemically real centers, atoms on both sides) and `leavingGroupMapNums` (atoms only on one side); `BondChange` carries an optional `internal` flag for leaving-group-internal bookkeeping bonds that consumers filter when reporting counts
+- Retro-template emitter uses three-way atom classification (strict-reacting, promoted, unmapped) with leaving-group map-number stripping so canonical templates cleanly represent library-ready patterns
+- Test suite: 262 unit tests across 5 CJS suites (analyzer, template extractor, mapped-reaction render, special groups, indigo service). All passing.
+
 ## [0.0.7] - 2026-02-16
 
 ### Fixed
